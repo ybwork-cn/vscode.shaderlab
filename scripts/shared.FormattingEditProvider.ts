@@ -5,6 +5,31 @@ type Line = {
     content: string;
     comment: string;
     indent: number;
+    // 是否位于代码段内（HLSLPROGRAM、CGPROGRAM、HLSLINCLUDE、CGINCLUDE，或 hlsl 文件整体）
+    inCode: boolean;
+};
+
+// 代码段起止标记
+const codeBlockStartRegex = /^\s*(?:HLSLPROGRAM|CGPROGRAM|HLSLINCLUDE|CGINCLUDE)\b/i;
+const codeBlockEndRegex = /^\s*(?:ENDHLSL|ENDCG)\b/i;
+
+// 字符串占位，避免字符串内的 `{`、`}`、`;` 参与换行规则
+const stringPlaceholderPrefix = '__shaderLabString__';
+const stringPlaceholderRegex = /__shaderLabString__(\d*)__end__/gm;
+
+const protectStrings = (text: string): { text: string; strings: string[] } => {
+    const strings: string[] = [];
+    const result = text.replace(/".*?"/gm, v => {
+        strings.push(v);
+        return `${stringPlaceholderPrefix}${strings.length - 1}__end__`;
+    });
+    return { text: result, strings };
+};
+
+const restoreStrings = (text: string, strings: string[]): string => {
+    if (strings.length === 0)
+        return text;
+    return text.replace(stringPlaceholderRegex, (_, v1) => strings[v1]);
 };
 
 const splitLineAndComment = (text: string): Line => {
@@ -13,13 +38,15 @@ const splitLineAndComment = (text: string): Line => {
         content: commentIndex === -1 ? text.trim() : text.slice(0, commentIndex).trim(),
         comment: commentIndex === -1 ? '' : text.slice(commentIndex).trim(),
         indent: 0,
+        inCode: false,
     };
 };
 
 const replaceByLine = (lines: Line[], regex: RegExp, asyncFn: (v: string, ...others: string[]) => string): void => {
     const result: Line[] = [];
     lines.forEach(line => {
-        line.content = $.replace(line.content, regex, asyncFn);
+        const protectedLine = protectStrings(line.content);
+        line.content = restoreStrings($.replace(protectedLine.text, regex, asyncFn), protectedLine.strings);
         const splitContents = line.content.split('\n');
         if (splitContents.length == 1)
             result.push(line);
@@ -30,12 +57,69 @@ const replaceByLine = (lines: Line[], regex: RegExp, asyncFn: (v: string, ...oth
                     content: splitContents[j],
                     comment: '',
                     indent: 0,
+                    inCode: line.inCode,
                 });
             }
             newLines.at(-1).comment = line.comment;
             result.push(...newLines);
         }
     });
+    lines.length = 0;
+    lines.push(...result);
+};
+
+/**
+ * 标记每行是否位于代码段内
+ * - hlsl 文件（.hlsl/.hlsli/.cginc/.compute）整体都是代码
+ * - shaderlab 文件只把 HLSLPROGRAM、CGPROGRAM、HLSLINCLUDE、CGINCLUDE 之间的行视为代码
+ */
+const markCodeLines = (lines: Line[], wholeFileIsCode: boolean): void => {
+    let inCode = wholeFileIsCode;
+    for (const line of lines) {
+        if (!wholeFileIsCode) {
+            if (codeBlockStartRegex.test(line.content))
+                inCode = true;
+            else if (codeBlockEndRegex.test(line.content))
+                inCode = false;
+        }
+        line.inCode = inCode;
+    }
+};
+
+/**
+ * 处理空块 `{}`：
+ * - 代码段内保留换行（`{` 与 `}` 各占一行）
+ * - 控制段内压缩为紧凑形式，并在前面补一个空格
+ *   （如 `Properties {}`、`_MainTex("Source albedo", 2D) = "white" {}`）
+ */
+const formatEmptyBlocks = (lines: Line[]): void => {
+    const result: Line[] = [];
+    for (const line of lines) {
+        if (!line.content.includes('{}')) {
+            result.push(line);
+            continue;
+        }
+
+        // 字符串内的花括号不参与处理
+        const protectedLine = protectStrings(line.content);
+        let content = protectedLine.text;
+
+        content = line.inCode
+            ? content.replaceAll(/\{\}/g, '{\n}')
+            : content.replaceAll(/(\S)\{\}/g, (v, v1) => `${v1} {}`);
+
+        content = restoreStrings(content, protectedLine.strings);
+
+        const splitContents = content.split('\n');
+        for (let i = 0; i < splitContents.length; i++) {
+            result.push({
+                content: splitContents[i],
+                comment: i === splitContents.length - 1 ? line.comment : '',
+                indent: 0,
+                inCode: line.inCode,
+            });
+        }
+    }
     lines.length = 0;
     lines.push(...result);
 };
@@ -153,12 +237,14 @@ const provideDocumentFormattingEdits = (document: vscode.TextDocument, options: 
     if (token.isCancellationRequested)
         return null;
 
+    markCodeLines(lines, document.languageId !== 'shaderlab');
+
     replaceByLine(lines, /(\s*{\s*)/gm, (v, v1) => v.replace(v1, '{'));
     replaceByLine(lines, /(\s*}\s*)/gm, (v, v1) => v.replace(v1, '}'));
 
     replaceByLine(lines, /(;).+/gm, (v, v1) => v.replace(v1, ';\n'));
 
-    replaceByLine(lines, /({\s*})/gm, (v, v1) => v.replace(v1, '{ }'));
+    formatEmptyBlocks(lines);
     replaceByLine(lines, /.+({)(?!\s*})/gm, (v, v1) => v.replace(v1, '\n{'));
     replaceByLine(lines, /({)(?!\s*}|$)/gm, (v, v1) => v.replace(v1, '{\n'));
     replaceByLine(lines, /(?<!{\s*)(?<=.)(})/gm, (v, v1) => v.replace(v1, '\n}'));
