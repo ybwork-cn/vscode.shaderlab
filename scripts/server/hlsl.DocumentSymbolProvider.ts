@@ -8,7 +8,6 @@ import {
     createRangeFromOffsets,
     createSymbol,
     parseScript,
-    setReservedVariableTypes,
 } from './shared.DocumentSymbolProvider.js';
 
 /**
@@ -214,9 +213,6 @@ const parseHlslScript = (
     if (context.token.isCancellationRequested)
         return;
 
-    // 让通用变量解析跳过纹理/Buffer 类型，避免重复符号
-    setReservedVariableTypes(new Set([...textureTypes, ...bufferTypes]));
-
     parseTypedDeclarations(context, parentSymbol, startOffset, endOffset, textureTypes);
     parseTypedDeclarations(context, parentSymbol, startOffset, endOffset, bufferTypes);
 
@@ -234,7 +230,13 @@ const buildHlslDocumentSymbols = (document: TextDocument, token: CancellationTok
     if (token.isCancellationRequested)
         return [];
 
-    const context = createParseContext(document, token);
+    // 让通用变量解析跳过纹理/Buffer 类型，避免与专用解析器重复
+    // 通过上下文传入而非模块级状态，避免污染后续 shaderlab 解析
+    const context = createParseContext(
+        document,
+        token,
+        new Set([...textureTypes, ...bufferTypes])
+    );
     const text = document.getText();
     const range = createRangeFromOffsets(context, 0, text.length);
     const rootSymbol = createSymbol('HLSL', '', SymbolKind.File, range, range);

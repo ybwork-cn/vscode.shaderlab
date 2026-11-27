@@ -244,6 +244,10 @@ const parseShader = (
         subBracket.set_end(header.closeOffset);
         parseSubShader(context, node, subBracket, blocks, claimed);
     }
+
+    // 直接写在 Shader 块里的代码段（HLSLINCLUDE / CGINCLUDE 常见于此位置）
+    // 已归属到 SubShader/Pass 的代码段由 claimed 集合排除，不会重复
+    parseCodeBlocksInRange(context, parentSymbol, blocks, claimed, bracket.start, bracket.end);
 };
 
 /**

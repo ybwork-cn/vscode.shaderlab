@@ -18,18 +18,31 @@ interface ParseContext {
     tokens: Token[];
     /** 每个 token 的起始偏移，与 tokens 等长（二分检索用） */
     tokenStarts: number[];
+    /**
+     * 由上层专门解析的类型名（纹理/采样器/Buffer），通用变量解析需跳过
+     *
+     * 放在上下文而非模块级变量：hlsl 解析会设置该集合，
+     * 若共享状态则后续 shaderlab 解析会把含纹理声明的符号整段丢掉。
+     */
+    reservedVariableTypes: ReadonlySet<string>;
 }
 
 /**
  * 建立解析上下文
+ * @param reservedVariableTypes 通用变量解析需跳过的类型名
  */
-const createParseContext = (document: TextDocument, token: CancellationToken): ParseContext => {
+const createParseContext = (
+    document: TextDocument,
+    token: CancellationToken,
+    reservedVariableTypes: ReadonlySet<string> = new Set()
+): ParseContext => {
     const tokens = tokenize(normalizeNewlines(document.getText())).filter(t => t.kind !== 'eof');
     return {
         document,
         token,
         tokens,
         tokenStarts: tokens.map(t => t.start),
+        reservedVariableTypes,
     };
 };
 
@@ -158,17 +171,6 @@ const nextEffectiveToken = (context: ParseContext, offset: number): Token | unde
     return undefined;
 };
 
-
-/** 由上层专门解析的类型名（纹样/采样器/Buffer），通用变量解析需跳过 */
-let reservedVariableTypes: ReadonlySet<string> = new Set();
-
-/**
- * 设置通用变量解析应跳过的类型名
- * 用于让 hlsl 的纹理/Buffer 由专门的解析器处理，避免重复
- */
-const setReservedVariableTypes = (types: ReadonlySet<string>): void => {
-    reservedVariableTypes = types;
-};
 
 /** 提取 token 序列中"有效"（非注释/预处理）的索引 */
 const effectiveIndexes = (tokens: readonly Token[]): number[] => {
@@ -310,7 +312,7 @@ const parseVariables = (
             continue;
 
         // 纹理/Buffer 等类型由专门的解析器处理
-        if (reservedVariableTypes.has(typeToken.text))
+        if (context.reservedVariableTypes.has(typeToken.text))
             continue;
 
         const nameIndex = indexes[cursor + 1];
@@ -660,5 +662,4 @@ export {
     parseFunctions,
     parseCBufferTBuffer,
     effectiveIndexes,
-    setReservedVariableTypes,
 };

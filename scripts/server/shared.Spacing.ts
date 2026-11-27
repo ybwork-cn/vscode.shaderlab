@@ -152,16 +152,140 @@ const needsSpaceBetween = (left: Token, right: Token, beforeLeft: Token | null =
 };
 
 /**
+ * 可带模板参数的 HLSL 类型名
+ *
+ * 只有这些类型名之后的 `<` 才按模板定界符处理，
+ * 其余 `<`/`>` 仍是比较运算符，避免把 `a < b` 判成模板。
+ */
+const genericTypeNames = new Set([
+    // 资源类型
+    'Buffer', 'RWBuffer',
+    'StructuredBuffer', 'RWStructuredBuffer',
+    'AppendStructuredBuffer', 'ConsumeStructuredBuffer',
+    'ByteAddressBuffer', 'RWByteAddressBuffer',
+    'Texture1D', 'Texture1DArray',
+    'Texture2D', 'Texture2DArray', 'Texture2DMS', 'Texture2DMSArray',
+    'Texture3D', 'TextureCube', 'TextureCubeArray',
+    'RWTexture1D', 'RWTexture1DArray',
+    'RWTexture2D', 'RWTexture2DArray', 'RWTexture3D',
+    'SamplerState', 'SamplerComparisonState',
+    // 几何着色器流类型
+    'InputPatch', 'OutputPatch', 'PointStream', 'LineStream', 'TriangleStream',
+    // 泛型构造
+    'vector', 'matrix',
+]);
+
+/** 模板定界符的角色 */
+type TemplateDelimiter = 'open' | 'close';
+
+/**
+ * 从 `<` 向后查找配对的 `>`
+ *
+ * 遇到语句边界（`;`、花括号、圆括号）说明这不是模板，
+ * 借此避免把比较运算误判成模板。
+ */
+const findTemplateClose = (tokens: readonly Token[], openIndex: number): number => {
+    let depth = 1;
+    for (let index = openIndex + 1; index < tokens.length; index++) {
+        const text = tokens[index].text;
+        if (text === '<')
+            depth++;
+        else if (text === '>') {
+            depth--;
+            if (depth === 0)
+                return index;
+        }
+        else if (text === '>>') {
+            depth -= 2;
+            if (depth <= 0)
+                return index;
+        }
+        else if (text === ';' || text === '{' || text === '}' || text === '(' || text === ')')
+            return -1;
+    }
+    return -1;
+};
+
+/**
+ * 标记一行内属于模板泛型的 `<` 与 `>`
+ *
+ * 判定条件：`<` 紧跟在可泛型类型名之后，且能在语句边界前找到配对的 `>`。
+ * 未配对的（如 `a < b`）不标记，交回普通运算符规则处理。
+ */
+const markTemplateDelimiters = (tokens: readonly Token[]): (TemplateDelimiter | null)[] => {
+    const marks: (TemplateDelimiter | null)[] = tokens.map(() => null);
+
+    for (let index = 0; index < tokens.length; index++) {
+        if (tokens[index].text !== '<' || marks[index] !== null)
+            continue;
+
+        const typeToken = index > 0 ? tokens[index - 1] : null;
+        if (!typeToken || typeToken.kind !== 'identifier' || !genericTypeNames.has(typeToken.text))
+            continue;
+
+        const closeIndex = findTemplateClose(tokens, index);
+        if (closeIndex < 0)
+            continue;
+
+        marks[index] = 'open';
+        marks[closeIndex] = 'close';
+
+        // 标记内部的嵌套定界符
+        for (let inner = index + 1; inner < closeIndex; inner++) {
+            const text = tokens[inner].text;
+            if (text === '<')
+                marks[inner] = 'open';
+            else if (text === '>')
+                marks[inner] = 'close';
+        }
+    }
+
+    return marks;
+};
+
+/**
+ * 按模板定界符决定该处是否需要空格
+ * @returns true/false 表示已确定；null 表示不是模板相关位置
+ */
+const templateSpacing = (
+    tokens: readonly Token[],
+    marks: readonly (TemplateDelimiter | null)[],
+    index: number
+): boolean | null => {
+    const current = marks[index];
+    if (current === 'open')
+        return false;   // `Type<`
+    if (current === 'close')
+        return false;   // `Arg>`
+
+    const previous = marks[index - 1];
+    if (previous === 'open')
+        return false;   // `<Arg`
+    if (previous === 'close')
+        return isValueEnd(tokens[index]);   // `> 变量名` 留一个空格
+
+    return null;
+};
+
+/**
  * 把一行 token 组装为文本
  */
 const renderLine = (tokens: readonly Token[]): string => {
+    const templateMarks = markTemplateDelimiters(tokens);
+
     let text = '';
     for (let index = 0; index < tokens.length; index++) {
         const token = tokens[index];
         if (index > 0) {
             const previous = tokens[index - 1];
             const beforePrevious = index > 1 ? tokens[index - 2] : null;
-            if (needsSpaceBetween(previous, token, beforePrevious))
+
+            const template = templateSpacing(tokens, templateMarks, index);
+            const needsSpace = template === null
+                ? needsSpaceBetween(previous, token, beforePrevious)
+                : template;
+
+            if (needsSpace)
                 text += ' ';
         }
         text += token.text;
