@@ -1,8 +1,10 @@
-import { DocumentSymbol, SymbolKind } from 'vscode-languageserver';
+import { SymbolKind } from 'vscode-languageserver';
 import {
     ParseContext,
+    SymbolNode,
     createSymbol,
     createRangeFromOffsets,
+    tokensInRange,
 } from './shared.DocumentSymbolProvider.js';
 import { Token } from './shared.Tokenizer.js';
 
@@ -65,14 +67,14 @@ const readPropertyType = (tokens: readonly Token[], openIndex: number, closeInde
 // eslint-disable-next-line complexity
 const parseProperties = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     startOffset: number,
     endOffset: number
 ): void => {
     if (context.token.isCancellationRequested)
         return;
 
-    const tokens = context.tokens.filter(t => t.start >= startOffset && t.end <= endOffset);
+    const tokens = tokensInRange(context, startOffset, endOffset);
 
     /** 当前是否位于特性方括号内 */
     let attributeDepth = 0;

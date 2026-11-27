@@ -96,6 +96,15 @@ const tokensInRange = (context: ParseContext, startOffset: number, endOffset: nu
     return context.tokens.slice(begin, last);
 };
 
+/**
+ * 内部使用的符号节点
+ *
+ * LSP 的 DocumentSymbol.children 是可选字段，
+ * 但本项目解析出的节点一定有 children（可能为空数组）。
+ * 用这个类型收窄，避免每处访问都判空。
+ */
+type SymbolNode = DocumentSymbol & { children: DocumentSymbol[] };
+
 const createSymbol = (
     name: string,
     detail: string,
@@ -103,7 +112,7 @@ const createSymbol = (
     range: Range,
     selectionRange: Range,
     children: DocumentSymbol[] = []
-): DocumentSymbol => ({ name, detail, kind, range, selectionRange, children });
+): SymbolNode => ({ name, detail, kind, range, selectionRange, children });
 
 const createRangeFromOffsets = (
     context: ParseContext,
@@ -143,6 +152,8 @@ const buildBracketMap = (tokens: readonly Token[]): Map<number, number> => {
             // 容错：弹到匹配的开括号为止
             while (stack.length > 0) {
                 const open = stack.pop();
+                if (!open)
+                    break;
                 if (open.text === expected) {
                     map.set(open.start, token.end);
                     break;
@@ -231,7 +242,7 @@ const readArrayDimensionSuffix = (text: string): string => {
  * @param varName 变量名（可含数组后缀）
  */
 const createVariableSymbol = (
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     typeName: string,
     varName: string,
     kind: SymbolKind,
@@ -291,7 +302,7 @@ const readArraySuffix = (
 // eslint-disable-next-line complexity
 const parseVariables = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     startOffset: number,
     endOffset: number
 ): void => {
@@ -299,7 +310,6 @@ const parseVariables = (
         return;
 
     const tokens = tokensInRange(context, startOffset, endOffset);
-    const bracketMap = buildBracketMap(tokens);
     const indexes = effectiveIndexes(tokens);
 
     for (let cursor = 0; cursor < indexes.length; cursor++) {
@@ -352,7 +362,6 @@ const parseVariables = (
 
         // 已消费的部分跳过，避免 `a = b;` 被识别成两次声明
         cursor += 1;
-        void bracketMap;
     }
 };
 
@@ -361,7 +370,7 @@ const parseVariables = (
  */
 const parseStructFields = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     startOffset: number,
     endOffset: number
 ): void => {
@@ -373,7 +382,7 @@ const parseStructFields = (
  */
 const parseParameters = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     startOffset: number,
     endOffset: number
 ): void => {
@@ -418,7 +427,7 @@ const parseParameters = (
  */
 const parseCBufferTBuffer = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     startOffset: number,
     endOffset: number
 ): void => {
@@ -472,7 +481,7 @@ const parseCBufferTBuffer = (
  */
 const parseStructs = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     startOffset: number,
     endOffset: number
 ): void => {
@@ -561,7 +570,7 @@ const findFunctionBody = (
 // eslint-disable-next-line complexity
 const parseFunctions = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     startOffset: number,
     endOffset: number
 ): void => {
@@ -629,7 +638,7 @@ const parseFunctions = (
  */
 const parseScript = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     bracketInfo: BracketInfo
 ): void => {
     if (context.token.isCancellationRequested)
@@ -646,6 +655,7 @@ const parseScript = (
 
 export {
     ParseContext,
+    SymbolNode,
     createParseContext,
     tokensInRange,
     buildBracketMap,

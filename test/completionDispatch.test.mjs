@@ -41,7 +41,7 @@ const open = (text, languageId = 'shaderlab') => {
  */
 const complete = (document, position, triggerCharacter) => {
     if (document.languageId === 'shaderlab') {
-        const shaderlabItems = provideCompletion(context, document, position);
+        const shaderlabItems = provideCompletion(document, position);
         if (shaderlabItems !== null)
             return { source: 'shaderlab', items: shaderlabItems };
     }

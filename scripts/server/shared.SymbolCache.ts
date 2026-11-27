@@ -191,13 +191,21 @@ const readIncludePath = (
 const codeBlockGroups = ['CGPROGRAM', 'CGINCLUDE', 'HLSLPROGRAM', 'HLSLINCLUDE'];
 
 /**
+ * 读取符号的子节点
+ *
+ * LSP 中 children 是可选字段，但本项目的节点总是带 children。
+ * 统一在这里兜底，避免每处访问都判空。
+ */
+const childrenOf = (symbol: DocumentSymbol): readonly DocumentSymbol[] => symbol.children ?? [];
+
+/**
  * 展开 cbuffer/tbuffer 的子符号
  */
 const expandCBufferTBufferChildren = (symbols: readonly DocumentSymbol[]): DocumentSymbol[] => {
     const result: DocumentSymbol[] = [];
     for (const symbol of symbols) {
         if (symbol.detail === 'cbuffer' || symbol.detail === 'tbuffer')
-            result.push(...symbol.children);
+            result.push(...childrenOf(symbol));
         else
             result.push(symbol);
     }
@@ -216,9 +224,9 @@ const getExportedSymbols = (languageId: string, symbols: readonly DocumentSymbol
     const result: DocumentSymbol[] = [];
     for (const symbol of symbols) {
         if (codeBlockGroups.includes(symbol.name))
-            result.push(...expandCBufferTBufferChildren(symbol.children));
+            result.push(...expandCBufferTBufferChildren(childrenOf(symbol)));
         else
-            result.push(...getExportedSymbols(languageId, symbol.children));
+            result.push(...getExportedSymbols(languageId, childrenOf(symbol)));
     }
     return result;
 };
@@ -239,7 +247,7 @@ const getMinRangeSymbol = (symbol: DocumentSymbol, position: { line: number; cha
     if (!containsPosition(symbol, position))
         return null;
 
-    for (const child of symbol.children) {
+    for (const child of childrenOf(symbol)) {
         const found = getMinRangeSymbol(child, position);
         if (found)
             return found;
@@ -260,7 +268,7 @@ const getSymbolStack = (
 
     stack.push(symbol);
 
-    for (const child of symbol.children) {
+    for (const child of childrenOf(symbol)) {
         if (getSymbolStack(child, position, stack))
             return true;
     }
@@ -302,7 +310,7 @@ class CachedDocument {
                     continue;
 
                 visited.add(include.resolvedPath);
-                const targetCache = symbolCache.getCachedDocumentByPath(context, include.resolvedPath);
+                const targetCache = getSymbolCache()?.getCachedDocumentByPath(context, include.resolvedPath);
                 if (!targetCache)
                     continue;
                 if (!func(targetCache))
@@ -343,7 +351,7 @@ class CachedDocument {
         for (const include of this.includes) {
             if (!include.resolvedPath)
                 continue;
-            const targetCache = symbolCache.getCachedDocumentByPath(context, include.resolvedPath);
+            const targetCache = getSymbolCache()?.getCachedDocumentByPath(context, include.resolvedPath);
             if (!targetCache)
                 continue;
             const targetSymbol = targetCache.findSymbolRecursion(context, name, token);
@@ -377,7 +385,7 @@ class CachedDocument {
                 break;
             if (!include.resolvedPath)
                 continue;
-            const targetCache = symbolCache.getCachedDocumentByPath(context, include.resolvedPath);
+            const targetCache = getSymbolCache()?.getCachedDocumentByPath(context, include.resolvedPath);
             if (!targetCache)
                 continue;
             const targetSymbol = targetCache.queryExportedSymbolRecursion(context, predicate, token);
@@ -481,11 +489,13 @@ const fileUriToPath = (uri: string): string =>
 let symbolCache: SymbolCache | null = null;
 
 const initSymbolCache = (context: ServerContext): SymbolCache => {
-    symbolCache = new SymbolCache(context);
-    return symbolCache;
+    const cache = new SymbolCache(context);
+    symbolCache = cache;
+    return cache;
 };
 
-const getSymbolCache = (): SymbolCache => symbolCache;
+/** 取全局符号缓存；未初始化时返回 null（调用方需判空） */
+const getSymbolCache = (): SymbolCache | null => symbolCache;
 
 /**
  * 构造 #include 的文档链接

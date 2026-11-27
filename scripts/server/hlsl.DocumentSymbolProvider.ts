@@ -4,10 +4,12 @@ import { CancellationToken } from 'vscode-languageserver';
 import { BracketInfo } from './shared.DocumentStructure.js';
 import {
     ParseContext,
+    SymbolNode,
     createParseContext,
     createRangeFromOffsets,
     createSymbol,
     parseScript,
+    tokensInRange,
 } from './shared.DocumentSymbolProvider.js';
 import {
     bufferTypes,
@@ -89,17 +91,16 @@ const buildMacroDetail = (params: string, value: string): string => {
  */
 const parseDefines = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     startOffset: number,
     endOffset: number
 ): void => {
     if (context.token.isCancellationRequested)
         return;
 
-    for (const token of context.tokens) {
+    // 先用区间检索缩小范围，避免每次遍历全文 token
+    for (const token of tokensInRange(context, startOffset, endOffset)) {
         if (token.kind !== 'preprocessor')
-            continue;
-        if (token.start < startOffset || token.end > endOffset)
             continue;
 
         const parsed = parseDefineText(token.text);
@@ -126,7 +127,7 @@ const parseDefines = (
  */
 const parseHlslScript = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     startOffset: number,
     endOffset: number
 ): void => {

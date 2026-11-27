@@ -174,7 +174,7 @@ const provideStructFieldCompletion = (
     if (!structSymbol)
         return [];
 
-    return structSymbol.children.map(field => ({
+    return (structSymbol.children ?? []).map(field => ({
         label: field.name,
         kind: CompletionItemKind.Field,
         detail: field.detail,

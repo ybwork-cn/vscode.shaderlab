@@ -9,32 +9,22 @@ import { parseCodeBlocks, CodeBlock } from './shared.CodeBlock.js';
  * 说明：语法高亮采用混合模式
  * - TextMate 语法负责关键字、属性结构等静态高亮
  * - 语义标记负责函数/结构体/变量等声明类符号，以及代码段的语言归属
+ *
+ * 只声明实际会产出的类型：客户端按索引解析标记，
+ * 声明了却不产出只会造成 legend 与实现不一致。
  */
 const tokenTypes = [
     'type',        // 类型
-    'class',       // 类
     'struct',      // 结构体
-    'parameter',   // 参数
     'variable',    // 变量
-    'property',    // 属性
-    'method',      // 方法
+    'property',    // 属性（结构体字段、ShaderLab 属性）
+    'method',      // 函数
     'macro',       // 宏
-    'modifier',    // 修饰符
-    'keyword',     // 关键字（用于代码段标记）
+    'keyword',     // 关键字（代码段起止标记）
 ] as const;
 
 const tokenModifiers = [
     'declaration', // 声明位置
-    'definition',  // 定义位置
-    'readonly',
-    'static',
-    'async',
-    'deprecated',
-    'abstract',
-    'optional',
-    'private',
-    'protected',
-    'public',
 ] as const;
 
 const legend: SemanticTokensLegend = {
@@ -192,8 +182,9 @@ const collectSymbolTokens = (
                 tokens.push(typeToken);
         }
 
-        if (symbol.children.length > 0)
-            collectSymbolTokens(document, symbol.children, tokens);
+        const children = symbol.children ?? [];
+        if (children.length > 0)
+            collectSymbolTokens(document, children, tokens);
     }
 };
 

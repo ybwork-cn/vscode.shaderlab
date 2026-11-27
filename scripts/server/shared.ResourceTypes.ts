@@ -1,6 +1,7 @@
-import { DocumentSymbol, SymbolKind } from 'vscode-languageserver';
+import { SymbolKind } from 'vscode-languageserver';
 import {
     ParseContext,
+    SymbolNode,
     createRangeFromOffsets,
     createSymbol,
     tokensInRange,
@@ -105,7 +106,7 @@ const readGenericArguments = (
  */
 const parseResourceDeclarations = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     startOffset: number,
     endOffset: number,
     types: ReadonlySet<string>
@@ -164,7 +165,7 @@ const parseResourceDeclarations = (
  */
 const parseResourceTypes = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     startOffset: number,
     endOffset: number
 ): void => {

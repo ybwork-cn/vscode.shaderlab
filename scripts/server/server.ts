@@ -19,7 +19,6 @@ import {
     getSymbolCache,
     buildDocumentLinks,
     fileUriToPath,
-    pathToFileUri,
 } from './shared.SymbolCache.js';
 import { buildDocumentSymbols } from './shaderlab.DocumentSymbolProvider.js';
 import { buildHlslDocumentSymbols } from './hlsl.DocumentSymbolProvider.js';
@@ -50,12 +49,6 @@ const documentCache = new Map<string, TextDocument>();
  * 判断是否为 shaderlab 语言
  */
 const isShaderLabLanguage = (languageId: string): boolean => languageId === 'shaderlab';
-
-/**
- * 判断是否受支持的文档
- */
-const isSupportedLanguage = (languageId: string): boolean =>
-    languageId === 'shaderlab' || languageId === 'hlsl' || languageId === 'cg';
 
 /**
  * 解析文档符号
@@ -148,7 +141,7 @@ const detectLanguageId = (filePath: string): string => {
  * 递归查找工作区中的 shader 文件
  * 扩展名清单与 detectLanguageId 共用，避免两处不同步
  */
-const findShaderFiles = (pattern: string): Promise<string[]> => {
+const findShaderFiles = (): Promise<string[]> => {
     const result: string[] = [];
     const maxFiles = 500;
     const maxDepth = 12;
@@ -184,7 +177,6 @@ const findShaderFiles = (pattern: string): Promise<string[]> => {
         }
     };
 
-    void pattern;
     for (const folder of workspaceFolders)
         walk(fileUriToPath(folder.uri), 0);
 
@@ -301,7 +293,7 @@ connection.onCompletion(params => {
     // shaderlab 文档：先尝试成员补全；返回 null 表示光标在代码段内，
     // 此时回退到 HLSL 补全（类型、关键字、内建函数），与控制段行为区分开
     if (isShaderLabLanguage(document.languageId)) {
-        const shaderlabItems = provideCompletion(serverContext, document, params.position);
+        const shaderlabItems = provideCompletion(document, params.position);
         if (shaderlabItems !== null)
             return shaderlabItems;
     }
@@ -350,7 +342,3 @@ connection.onDidChangeWatchedFiles(() => {
 
 documents.listen(connection);
 connection.listen();
-
-// 供内部使用，避免未引用告警
-void isSupportedLanguage;
-void pathToFileUri;

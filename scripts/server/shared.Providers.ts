@@ -307,14 +307,15 @@ const findSymbolInStack = (
 ): SymbolLocation | null => {
     for (let index = symbolStack.length - 1; index >= 0; index--) {
         const symbol = symbolStack[index];
+        const children = symbol.children ?? [];
 
-        const target = symbol.children.find(child => child.name === word);
+        const target = children.find(child => child.name === word);
         if (target)
             return { uri, symbol: target };
 
         // 代码段内的声明（如 CGINCLUDE 组）也需要查看
-        for (const group of symbol.children) {
-            const nested = group.children.find(child => child.name === word);
+        for (const group of children) {
+            const nested = (group.children ?? []).find(child => child.name === word);
             if (nested)
                 return { uri, symbol: nested };
         }
@@ -365,7 +366,6 @@ const provideDefinition = (
  *          由调用方交给 HLSL 补全处理（类型、关键字、内建函数）
  */
 const provideCompletion = (
-    context: ServerContext,
     document: TextDocument,
     position: Position
 ): CompletionItem[] | null => {
@@ -393,8 +393,7 @@ const provideCompletion = (
     if (!target)
         return [];
 
-    void context;
-    return target.children.map(field => ({
+    return (target.children ?? []).map(field => ({
         label: field.name,
         detail: field.detail,
         kind: CompletionItemKind.Field,
@@ -408,7 +407,7 @@ const provideWorkspaceSymbols = async (
     context: ServerContext,
     query: string,
     token: CancellationToken,
-    findFiles: (pattern: string) => Promise<string[]>
+    findFiles: () => Promise<string[]>
 ): Promise<WorkspaceSymbol[]> => {
     if (!query || query.length < 2)
         return [];
@@ -419,8 +418,8 @@ const provideWorkspaceSymbols = async (
     if (!cache)
         return results;
 
-    // 文件模式仅作提示，实际扩展名过滤由 findFiles 实现（与之保持一致的清单）
-    const files = await findFiles('**/*.{shader,cginc,hlsl,hlsli,compute,cg}');
+    // 扩展名过滤由 findFiles 负责（与语言注册共用同一份清单）
+    const files = await findFiles();
     for (const filePath of files) {
         if (token.isCancellationRequested)
             break;

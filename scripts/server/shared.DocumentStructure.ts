@@ -9,8 +9,8 @@ class BracketInfo {
     readonly start: number;
     private _end: number;
     get end() { return this._end; }
-    readonly bracketType?: '()' | '{}';
-    readonly children?: BracketInfo[];
+    readonly bracketType: '()' | '{}' | null;
+    readonly children: BracketInfo[];
 
     constructor(document: TextDocument, start: number, bracketType: '()' | '{}' | null) {
         this.document = document;
@@ -67,7 +67,7 @@ const getBrackets = (
             if (brackets.length === 0)
                 break;
             const last = brackets.pop();
-            if (last.key !== '{')
+            if (!last || last.key !== '{')
                 break;
             root.set_end(index + 1);
             return index;
@@ -76,7 +76,7 @@ const getBrackets = (
             if (brackets.length === 0)
                 break;
             const last = brackets.pop();
-            if (last.key !== '(')
+            if (!last || last.key !== '(')
                 break;
             root.set_end(index + 1);
             return index;

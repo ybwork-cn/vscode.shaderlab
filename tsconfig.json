@@ -6,7 +6,7 @@
         "rootDir": "./scripts",
         "inlineSourceMap": true,
         "inlineSources": true,
-        "strict": false,
+        "strict": true,
         "skipLibCheck": true,
         "types": [
             "node"

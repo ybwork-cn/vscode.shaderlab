@@ -4,6 +4,7 @@ import { CancellationToken } from 'vscode-languageserver';
 import { BracketInfo } from './shared.DocumentStructure.js';
 import {
     ParseContext,
+    SymbolNode,
     createParseContext,
     createSymbol,
     createRangeFromOffsets,
@@ -48,7 +49,8 @@ const buildBraceMap = (tokens: readonly Token[]): Map<number, number> => {
             stack.push(token);
         else if (token.text === '}' && stack.length > 0) {
             const open = stack.pop();
-            map.set(open.start, token.end);
+            if (open)
+                map.set(open.start, token.end);
         }
     }
     return map;
@@ -124,7 +126,7 @@ const findBlockHeaders = (
  */
 const parseCodeBlocksInRange = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     blocks: readonly CodeBlock[],
     claimed: ClaimedBlocks,
     rangeStart: number,
@@ -162,7 +164,7 @@ const parseCodeBlocksInRange = (
  */
 const parseSubShader = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     bracket: BracketInfo,
     blocks: readonly CodeBlock[],
     claimed: ClaimedBlocks
@@ -200,7 +202,7 @@ const parseSubShader = (
  */
 const parseShader = (
     context: ParseContext,
-    parentSymbol: DocumentSymbol,
+    parentSymbol: SymbolNode,
     bracket: BracketInfo,
     blocks: readonly CodeBlock[],
     claimed: ClaimedBlocks
