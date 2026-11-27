@@ -21,8 +21,8 @@ import { textUtils } from './shared.TextUtils.js';
 import { tokenize, normalizeNewlines } from './shared.Tokenizer.js';
 import { findCodeBlockAt, parseCodeBlocks } from './shared.CodeBlock.js';
 import {
-    readMemberAccessVariable,
-    findVariableType,
+    readMemberAccess,
+    findMemberAccessType,
     findVariableDeclarationPosition,
     isInsideComment,
 } from './shared.CompletionUtils.js';
@@ -155,19 +155,19 @@ const getDefinitionText = (document: TextDocument, symbol: DocumentSymbol): stri
     switch (symbol.kind) {
         case SymbolKind.Method:
         case SymbolKind.Function: {
-            const startLine = symbol.range.start.line;
-            let funcText = '';
-            let line = startLine;
-            while (line < document.lineCount) {
-                const text = textUtils.lineText(document, line);
-                funcText += text + '\n';
-                if (text.includes('{')) {
-                    funcText = funcText.split('{')[0].trim();
-                    break;
-                }
-                line++;
+            const text = normalizeNewlines(document.getText(symbol.range));
+            let parenDepth = 0;
+            for (const token of tokenize(text)) {
+                if (token.kind !== 'punct')
+                    continue;
+                if (token.text === '(')
+                    parenDepth++;
+                else if (token.text === ')')
+                    parenDepth--;
+                else if (token.text === '{' && parenDepth === 0)
+                    return text.slice(0, token.start).trim();
             }
-            return funcText || textUtils.lineText(document, startLine);
+            return text.trim();
         }
 
         case SymbolKind.Struct:
@@ -428,11 +428,11 @@ const provideCompletion = (
     if (isInsideComment(document, position))
         return [];
     const linePrefix = textUtils.lineText(document, position.line).substring(0, position.character);
-    const variableName = readMemberAccessVariable(linePrefix);
-    if (!variableName)
+    const access = readMemberAccess(linePrefix);
+    if (!access)
         return null;
 
-    const typeName = findVariableType(document, variableName, position);
+    const typeName = findMemberAccessType(document, access, position);
     const cache = getSymbolCache();
     if (!typeName || !cache)
         return null;

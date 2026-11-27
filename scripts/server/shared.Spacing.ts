@@ -57,8 +57,8 @@ const bracketRule = (left: Token, right: Token): boolean | null => {
     if (r === '(') {
         if (left.kind === 'identifier' && controlKeywords.has(l))
             return true;
-        // 运算符后接左括号留空格：`= (`
-        return left.kind === 'punct' && binaryOperators.has(l);
+        // 分隔符或二元运算符后的分组括号需要空格，如 `, (` 和 `= (`。
+        return left.kind === 'punct' && (l === ',' || binaryOperators.has(l));
     }
 
     if (closesNoSpaceBefore.has(r))

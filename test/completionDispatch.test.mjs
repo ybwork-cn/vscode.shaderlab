@@ -315,3 +315,36 @@ test('数组声明项后的标量遮蔽外层向量', () => {
         assert.equal(completeAfter(text, 'v.', 'v.', 'hlsl').items, null);
     }
 });
+
+test('数组补全只在下标消耗所有维度后提供向量分量', () => {
+    const body = [
+        'float4 colors[2];', 'float4 grid[ROWS][2];', 'int indices[2];', 'void F() {',
+        '    colors. // array', '    colors[indices[0]]. // element',
+        '    grid[0]. // row', '    grid[0][1].x // cell', '}',
+    ];
+    for (const language of ['hlsl', 'shaderlab']) {
+        const lines = language === 'hlsl' ? body : ['Shader "x" {', 'HLSLPROGRAM', ...body, 'ENDHLSL', '}'];
+        const text = lines.join('\n');
+        for (const [expression, expected] of [
+            ['colors.', []], ['colors[indices[0]].', ['x', 'y', 'z', 'w']],
+            ['grid[0].', []], ['grid[0][1].x', ['x', 'y', 'z', 'w']],
+        ]) {
+            const { items } = completeAfter(text, `    ${expression} `, expression, language);
+            if (expected.length === 0) {
+                assert.equal(items?.length ?? 0, 0, `${language} ${expression}`);
+            }
+            else {
+                assert.deepEqual(items?.slice(0, 4).map(item => item.label), expected, `${language} ${expression}`);
+            }
+        }
+    }
+});
+
+test('嵌入 HLSL 为结构体数组元素补全字段', () => {
+    const text = ['Shader "x" {', 'HLSLPROGRAM', 'struct Data { float strength; };',
+        'Data values[2];', 'void F() {', '    values.', '    values[0].', '}', 'ENDHLSL', '}'].join('\n');
+    const array = completeAfter(text, 'values.', 'values.', 'shaderlab');
+    assert.equal(array.items?.length ?? 0, 0);
+    const element = completeAfter(text, 'values[0].', 'values[0].', 'shaderlab');
+    assert.deepEqual(element.items?.map(item => item.label), ['strength']);
+});

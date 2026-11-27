@@ -29,8 +29,8 @@ import { ServerContext, getSymbolCache, fileUriToPath } from './shared.SymbolCac
 import { textUtils, isWordChar } from './shared.TextUtils.js';
 import { tokenize, normalizeNewlines } from './shared.Tokenizer.js';
 import {
-    readMemberAccessVariable,
-    findVariableType,
+    readMemberAccess,
+    findMemberAccessType,
     readVectorComponentCount,
     isInsideComment,
 } from './shared.CompletionUtils.js';
@@ -154,13 +154,9 @@ const provideStructFieldCompletion = (
     context: ServerContext,
     document: TextDocument,
     position: Position,
-    variableName: string,
+    typeName: string,
     token: CancellationToken
 ): CompletionItem[] => {
-    const typeName = findVariableType(document, variableName, position);
-    if (!typeName)
-        return [];
-
     const cache = getSymbolCache();
     if (!cache)
         return [];
@@ -294,21 +290,18 @@ const provideHlslCompletion = (
 
     // 1. 成员访问 `.`
     // triggerCharacter 为 '.' 时光标刚在点之后，行前缀中已包含该点
-    const memberVariable = readMemberAccessVariable(linePrefix);
-    if (triggerCharacter === '.' || memberVariable !== null) {
-        if (memberVariable) {
-            const fieldItems = provideStructFieldCompletion(context, document, position, memberVariable, token);
-            if (fieldItems.length > 0)
-                return fieldItems;
+    const memberAccess = readMemberAccess(linePrefix);
+    if (triggerCharacter === '.' || memberAccess !== null) {
+        const typeName = memberAccess && findMemberAccessType(document, memberAccess, position);
+        if (!typeName)
+            return null;
 
-            const typeName = findVariableType(document, memberVariable, position);
-            if (typeName) {
-                const swizzleItems = provideSwizzleCompletion(typeName);
-                if (swizzleItems.length > 0)
-                    return swizzleItems;
-            }
-        }
-        return null;
+        const fieldItems = provideStructFieldCompletion(context, document, position, typeName, token);
+        if (fieldItems.length > 0)
+            return fieldItems;
+
+        const swizzleItems = provideSwizzleCompletion(typeName);
+        return swizzleItems.length > 0 ? swizzleItems : null;
     }
 
     // 2. 语义位置

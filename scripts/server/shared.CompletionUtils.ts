@@ -45,27 +45,21 @@ const readWordStartBackward = (text: string, end: number): number => {
     return start;
 };
 
-/**
- * 在行前缀中定位 `.` 成员访问，返回被访问的变量名
- * 例如 `v.`、`v.xy` 返回 `v`；不是成员访问返回 null
- */
-const readMemberAccessVariable = (linePrefix: string): string | null => {
-    // 跳过已输入的部分标识符，再跳过空白，定位到 `.`
-    const cursor = skipWhitespaceBackward(linePrefix, readWordStartBackward(linePrefix, linePrefix.length) - 1);
+type MemberAccess = { variableName: string; indices: number };
+
+/** 识别点号前的变量及其连续下标，供结构体字段和向量分量补全共用。 */
+const readMemberAccess = (linePrefix: string): MemberAccess | null => {
+    const end = linePrefix.trimEnd().length;
+    const cursor = skipWhitespaceBackward(linePrefix, readWordStartBackward(linePrefix, end) - 1);
     if (cursor < 0 || linePrefix[cursor] !== '.')
         return null;
 
-    // `..` 不是成员访问
-    if (cursor > 0 && linePrefix[cursor - 1] === '.')
+    const tokens = tokenize(linePrefix.slice(0, cursor)).filter(t => t.kind !== 'eof' && t.kind !== 'comment');
+    const { index, dimensions } = readTrailingSubscripts(tokens, tokens.length - 1);
+    const receiver = tokens[index];
+    if (receiver?.kind !== 'identifier' || tokens[index - 1]?.text === '.')
         return null;
-
-    // 取 `.` 之前的标识符
-    const end = skipWhitespaceBackward(linePrefix, cursor - 1) + 1;
-    const start = readWordStartBackward(linePrefix, end);
-
-    if (start === end)
-        return null;
-    return linePrefix.slice(start, end);
+    return { variableName: receiver.text, indices: dimensions };
 };
 
 /**
@@ -127,13 +121,15 @@ const findPreviousDeclarator = (tokens: readonly Token[], commaIndex: number): n
         if (text === ',' || text === ';' || text === '(' || text === '{')
             break;
     }
-    return skipArrayDimensions(tokens, candidate);
+    return readTrailingSubscripts(tokens, candidate).index;
 };
 
-/** 跳过声明项尾部的一个或多个数组维度。 */
-const skipArrayDimensions = (tokens: readonly Token[], from: number): number => {
+/** 从右向左数出连续的下标，支持下标表达式中的嵌套方括号。 */
+const readTrailingSubscripts = (tokens: readonly Token[], from: number): { index: number; dimensions: number } => {
     let index = from;
+    let dimensions = 0;
     while (tokens[index]?.text === ']') {
+        dimensions++;
         let depth = 1;
         for (index--; index >= 0 && depth > 0; index--) {
             if (tokens[index].text === ']')
@@ -142,7 +138,7 @@ const skipArrayDimensions = (tokens: readonly Token[], from: number): number => 
                 depth--;
         }
     }
-    return index;
+    return { index, dimensions };
 };
 
 const nonTypeKeywords = new Set(['return', 'case', 'else', 'discard', 'break', 'continue']);
@@ -162,7 +158,20 @@ const resolveDeclaredType = (tokens: readonly Token[], nameIndex: number): strin
     return declarationModifiers.has(typeToken.text) ? null : typeToken.text;
 };
 
-type ScopedDeclaration = { type: string; token: Token };
+type ScopedDeclaration = { type: string; token: Token; arrayRank: number | null };
+
+/** 只数声明中的维度，宏或表达式作为长度时也能识别为数组。 */
+const countArrayRank = (tokens: readonly Token[], start: number): number | null => {
+    let index = start;
+    let rank = 0;
+    while (tokens[index]?.text === '[') {
+        index = findBalancedEnd(tokens, index);
+        if (!Number.isFinite(index))
+            return null;
+        rank++;
+    }
+    return rank;
+};
 type VariableScope = {
     boundary: '{' | '(' | 'statement' | null;
     declaration: ScopedDeclaration | null;
@@ -263,8 +272,8 @@ const findVariableDeclaration = (document: TextDocument, variableName: string, p
         const declaration = scanVariableDeclaration(source.getText(range), variableName);
         if (declaration) {
             const offset = source.offsetAt(range.start);
-            const { token, type } = declaration;
-            return { type, token: { ...token, start: token.start + offset, end: token.end + offset } };
+            const { token } = declaration;
+            return { ...declaration, token: { ...token, start: token.start + offset, end: token.end + offset } };
         }
     }
     return null;
@@ -286,7 +295,7 @@ const scanVariableDeclaration = (text: string, variableName: string): ScopedDecl
         if (current.text === variableName && isDeclarationAt(tokens, index)) {
             const type = resolveDeclaredType(tokens, index);
             if (type)
-                scope.declaration = { type, token: current };
+                scope.declaration = { type, token: current, arrayRank: countArrayRank(tokens, index + 1) };
         }
     }
 
@@ -336,8 +345,11 @@ const getBodyKind = (tokens: readonly Token[], index: number): VariableScope['bo
     return undefined;
 };
 
-const findVariableType = (document: TextDocument, variableName: string, position: Position): string | null =>
-    findVariableDeclaration(document, variableName, position)?.type ?? null;
+/** 仅在下标消耗了全部数组维度时返回元素类型。 */
+const findMemberAccessType = (document: TextDocument, access: MemberAccess, position: Position): string | null => {
+    const declaration = findVariableDeclaration(document, access.variableName, position);
+    return declaration && declaration.arrayRank === access.indices ? declaration.type : null;
+};
 
 /** 仅用确定的整数维度匹配重载，其他维度交给候选列表。 */
 const readArrayDimensions = (tokens: readonly Token[], start: number): { suffix: string; end: number } | null => {
@@ -400,8 +412,8 @@ const isInsideComment = (document: TextDocument, position: Position): boolean =>
 };
 
 export {
-    readMemberAccessVariable,
-    findVariableType,
+    readMemberAccess,
+    findMemberAccessType,
     findVariableSignatureType,
     readArrayDimensions,
     findVariableDeclarationPosition,

@@ -343,3 +343,12 @@ test('函数悬浮区分标量和不同维度的数组重载', () => {
     assert.match(unknown, /Pick\(float v\[2\]\)/);
     assert.match(unknown, /Pick\(float v\[3\]\)/);
 });
+
+test('同一行定义的函数各自显示对应签名', () => {
+    const text = 'float First() { return 1; } float Second(/* { */) { return 2; }\r\n' +
+        'float Caller() { return Second(); }';
+    const document = TextDocument.create('file:///same-line-hover.hlsl', 'hlsl', 1, text);
+    documents.set(document.uri, document);
+    const position = document.positionAt(text.lastIndexOf('Second'));
+    assert.equal(hoverCode(provideHover(context, document, position, noToken)), 'float Second(/* { */)');
+});

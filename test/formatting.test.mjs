@@ -215,3 +215,10 @@ test('条件编译分支分别缩进，共用括号只计一次', () => {
     assert.equal(format(input, 'hlsl'), expected);
     assert.equal(format(expected, 'hlsl'), expected);
 });
+
+test('括号表达式作为第二个参数时，逗号后保留一个空格', () => {
+    const input = 'float2 vatUV = float2(v.vat.x,(row + .5) * _Positions_TexelSize.y);';
+    const expected = 'float2 vatUV = float2(v.vat.x, (row + .5) * _Positions_TexelSize.y);\n';
+    assert.equal(format(input, 'hlsl'), expected);
+    assert.equal(format(expected, 'hlsl'), expected);
+});
