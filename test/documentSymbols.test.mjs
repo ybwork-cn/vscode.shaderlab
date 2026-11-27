@@ -294,3 +294,29 @@ test('同行 ENDHLSL 前的函数仍出现在文档符号中', () => {
     assert.ok(fn);
     assert.equal(doc.getText(fn.selectionRange), 'F');
 });
+
+test('条件编译共用闭合括号时仍解析 Shader、Pass 和段内符号', () => {
+    const text = ['Shader "x" {', 'SubShader {', 'Pass {', 'HLSLPROGRAM',
+        'float F() {', '#if FAST', 'if (true) {', '#else', 'if (false) {', '#endif',
+        'return 1;', '}', '}', 'float X;', 'ENDHLSL', '}', '}', '}'].join('\n');
+    const doc = TextDocument.create('file:///conditional.shader', 'shaderlab', 1, text);
+    const [root] = buildDocumentSymbols(doc, noCancel);
+    assert.equal(root.name, 'Shader');
+    const [subShader] = root.children;
+    assert.equal(subShader.name, 'SubShader');
+    const [pass] = subShader.children;
+    assert.equal(pass.name, 'Pass');
+    const [block] = pass.children;
+    assert.equal(block.name, 'HLSLPROGRAM');
+    const fn = find(block.children, 'F');
+    assert.equal(fn.range.end.line, 12);
+    assert.equal(find(block.children, 'X').selectionRange.start.line, 13);
+});
+
+test('HLSLPROGRAM 同行的函数进入代码体和文档符号', () => {
+    const text = ['Shader "x" {', 'HLSLPROGRAM float F() { return 0; }', 'ENDHLSL', '}'].join('\r\n');
+    const doc = TextDocument.create('file:///inline-start.shader', 'shaderlab', 1, text);
+    const [block] = parseCodeBlocks(doc, 'shaderlab');
+    assert.equal(doc.getText(block.bodyRange), ' float F() { return 0; }\r\n');
+    assert.equal(doc.getText(find(buildDocumentSymbols(doc, noCancel), 'F').selectionRange), 'F');
+});

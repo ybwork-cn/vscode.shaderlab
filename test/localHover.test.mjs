@@ -325,3 +325,21 @@ test('函数悬浮优先展示实参类型唯一匹配的重载，未知实参�
     assert.match(fallback, /float Pick\(float v\)/);
     assert.match(fallback, /float3 Pick\(float3 v\)/);
 });
+
+test('函数悬浮区分标量和不同维度的数组重载', () => {
+    const text = ['float Pick(float v) { return v; }', 'float Pick(float v[2]) { return v[0]; }',
+        'float Pick(float v[3]) { return v[0]; }',
+        'float G() { float a[2]; return Pick(a); }',
+        'float H() { float a[3]; return Pick(a); }',
+        'float I(float a) { return Pick(a); }',
+        'float J() { float a[SIZE]; return Pick(a); }'].join('\r\n');
+    const doc = TextDocument.create('file:///array-overload-hover.hlsl', 'hlsl', 1, text);
+    documents.set(doc.uri, doc);
+    const hoverAt = line => provideHover(context, doc, locate(text, line, 'Pick('), noToken);
+    assert.equal(hoverCode(hoverAt('float G')), 'float Pick(float v[2])');
+    assert.equal(hoverCode(hoverAt('float H')), 'float Pick(float v[3])');
+    assert.equal(hoverCode(hoverAt('float I')), 'float Pick(float v)');
+    const unknown = hoverAt('float J').contents.value;
+    assert.match(unknown, /Pick\(float v\[2\]\)/);
+    assert.match(unknown, /Pick\(float v\[3\]\)/);
+});

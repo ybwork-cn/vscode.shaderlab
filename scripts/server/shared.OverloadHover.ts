@@ -1,6 +1,6 @@
 import { DocumentSymbol, Position } from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { declarationModifiers, findVariableType } from './shared.CompletionUtils.js';
+import { declarationModifiers, findVariableSignatureType, readArrayDimensions } from './shared.CompletionUtils.js';
 import { normalizedDocument } from './shared.TextUtils.js';
 import { Token, tokenize } from './shared.Tokenizer.js';
 
@@ -53,7 +53,7 @@ const readCallTypes = (document: TextDocument, wordEnd: Position): string[] | nu
         const [value] = arg;
         if (arg.length !== 1 || value.kind !== 'identifier')
             return null;
-        const type = findVariableType(document, value.text, source.positionAt(offset + value.start));
+        const type = findVariableSignatureType(document, value.text, source.positionAt(offset + value.start));
         if (!type)
             return null;
         types.push(type);
@@ -65,10 +65,13 @@ const readParameterType = (tokens: readonly Token[]): string | null => {
     const start = tokens.findIndex(token => !declarationModifiers.has(token.text));
     const type = tokens[start];
     const name = tokens[start + 1];
-    const next = tokens[start + 2];
     if (type?.kind !== 'identifier' || name?.kind !== 'identifier')
         return null;
-    return !next || next.text === ':' || next.text === '=' ? type.text : null;
+    const dimensions = readArrayDimensions(tokens, start + 2);
+    if (!dimensions)
+        return null;
+    const next = tokens[dimensions.end];
+    return !next || next.text === ':' || next.text === '=' ? type.text + dimensions.suffix : null;
 };
 
 /** 判断声明是否与每个已知实参类型精确匹配。 */

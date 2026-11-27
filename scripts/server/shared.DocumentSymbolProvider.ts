@@ -142,25 +142,63 @@ const isInsideChildRange = (position: Position, children: DocumentSymbol[]): boo
     return false;
 };
 
-/** 括号配对表：`{`/`(` 的偏移 → 对应闭合括号的偏移 */
+type BracketSlot = { kind: string; offsets: readonly number[] };
+type BracketBranch = { entry: BracketSlot[]; ends: BracketSlot[][]; hasElse: boolean };
+
+const mergeBracketBranches = (frame: BracketBranch, stack: BracketSlot[]): BracketSlot[] => {
+    const paths = [...frame.ends, stack];
+    if (!frame.hasElse)
+        paths.push(frame.entry);
+    if (!paths.every(path => path.length === stack.length && path.every((slot, index) => slot.kind === stack[index].kind)))
+        return frame.entry.slice();
+    return stack.map((slot, index) => ({
+        kind: slot.kind,
+        offsets: [...new Set(paths.flatMap(path => path[index].offsets))],
+    }));
+};
+
+const pairClosingBracket = (stack: BracketSlot[], token: Token, map: Map<number, number>): void => {
+    const expected = token.text === '}' ? '{' : '(';
+    while (stack.length > 0) {
+        const open = stack.pop();
+        if (open?.kind !== expected)
+            continue;
+        for (const offset of open.offsets) {
+            if (!map.has(offset))
+                map.set(offset, token.end);
+        }
+        break;
+    }
+};
+
+const conditionalOpeners = new Set(['if', 'ifdef', 'ifndef']);
+/** 各条件分支独立配对，共用的闭合括号可对应多个分支中的开括号。 */
 const buildBracketMap = (tokens: readonly Token[]): Map<number, number> => {
     const map = new Map<number, number>();
-    const stack: Token[] = [];
+    const branches: BracketBranch[] = [];
+    let stack: BracketSlot[] = [];
     for (const token of tokens) {
-        if (token.text === '{' || token.text === '(')
-            stack.push(token);
-        else if (token.text === '}' || token.text === ')') {
-            const expected = token.text === '}' ? '{' : '(';
-            // 容错：弹到匹配的开括号为止
-            while (stack.length > 0) {
-                const open = stack.pop();
-                if (!open)
-                    break;
-                if (open.text === expected) {
-                    map.set(open.start, token.end);
-                    break;
-                }
+        if (token.kind === 'preprocessor') {
+            const directive = /^#\s*(\w+)/.exec(token.text)?.[1];
+            const frame = branches[branches.length - 1];
+            if (directive && conditionalOpeners.has(directive)) {
+                branches.push({ entry: stack.slice(), ends: [], hasElse: false });
             }
+            else if (frame && (directive === 'elif' || directive === 'else')) {
+                frame.ends.push(stack);
+                frame.hasElse ||= directive === 'else';
+                stack = frame.entry.slice();
+            }
+            else if (frame && directive === 'endif') {
+                branches.pop();
+                stack = mergeBracketBranches(frame, stack);
+            }
+        }
+        else if (token.text === '{' || token.text === '(') {
+            stack.push({ kind: token.text, offsets: [token.start] });
+        }
+        else if (token.text === '}' || token.text === ')') {
+            pairClosingBracket(stack, token, map);
         }
     }
     return map;

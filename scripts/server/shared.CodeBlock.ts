@@ -97,8 +97,10 @@ const getBodyOffsets = (text: string, start: Token, boundary: Token | undefined,
     const inlineEnd = closed && text.slice(endLineStart, boundaryOffset).trim().length > 0;
     const bodyEndOffset = inlineEnd ? boundaryOffset : endLineStart;
     const newline = text.indexOf('\n', start.end);
+    const lineEnd = newline === -1 ? text.length : newline;
+    const inlineStart = text.slice(start.end, Math.min(lineEnd, bodyEndOffset)).trim().length > 0;
     const nextLine = newline === -1 ? text.length : newline + 1;
-    const bodyStartOffset = nextLine <= bodyEndOffset ? nextLine : Math.min(start.end, bodyEndOffset);
+    const bodyStartOffset = Math.min(inlineStart ? start.end : nextLine, bodyEndOffset);
     return { bodyStartOffset, bodyEndOffset };
 };
 /**

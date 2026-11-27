@@ -87,9 +87,17 @@ const findBlockHeaders = (
     context: ParseContext,
     keyword: string,
     searchFrom: number,
-    searchTo: number
+    searchTo: number,
+    blocks: readonly CodeBlock[] = []
 ): BlockHeader[] => {
-    const tokens = tokensInRange(context, searchFrom, searchTo);
+    // 嵌入语言的括号不属于 ShaderLab 容器，条件分支也不能改变外层配对。
+    let blockIndex = 0;
+    const tokens = tokensInRange(context, searchFrom, searchTo).filter(token => {
+        while (blocks[blockIndex] && blocks[blockIndex].endKeywordOffset < token.start)
+            blockIndex++;
+        const block = blocks[blockIndex];
+        return !block || token.start < block.startKeywordOffset;
+    });
     const braceMap = buildBraceMap(tokens);
     const result: BlockHeader[] = [];
 
@@ -172,7 +180,7 @@ const parseSubShader = (
     if (context.token.isCancellationRequested)
         return;
 
-    for (const header of findBlockHeaders(context, 'Pass', bracket.start, bracket.end)) {
+    for (const header of findBlockHeaders(context, 'Pass', bracket.start, bracket.end, blocks)) {
         if (context.token.isCancellationRequested)
             return;
 
@@ -211,7 +219,7 @@ const parseShader = (
         return;
 
     // Properties
-    for (const header of findBlockHeaders(context, 'Properties', bracket.start, bracket.end)) {
+    for (const header of findBlockHeaders(context, 'Properties', bracket.start, bracket.end, blocks)) {
         const node = createSymbol(
             'Properties',
             '',
@@ -224,7 +232,7 @@ const parseShader = (
     }
 
     // SubShader
-    for (const header of findBlockHeaders(context, 'SubShader', bracket.start, bracket.end)) {
+    for (const header of findBlockHeaders(context, 'SubShader', bracket.start, bracket.end, blocks)) {
         if (context.token.isCancellationRequested)
             return;
 
@@ -266,7 +274,7 @@ const buildDocumentSymbols = (document: TextDocument, token: CancellationToken):
     const blocks = parseCodeBlocks(document, document.languageId);
 
     // 顶层 `Shader "名称" {`
-    const headers = findBlockHeaders(context, 'Shader', 0, Number.MAX_SAFE_INTEGER);
+    const headers = findBlockHeaders(context, 'Shader', 0, Number.MAX_SAFE_INTEGER, blocks);
     const root = headers[0];
     if (!root)
         return [];

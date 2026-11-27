@@ -339,6 +339,32 @@ const getBodyKind = (tokens: readonly Token[], index: number): VariableScope['bo
 const findVariableType = (document: TextDocument, variableName: string, position: Position): string | null =>
     findVariableDeclaration(document, variableName, position)?.type ?? null;
 
+/** 仅用确定的整数维度匹配重载，其他维度交给候选列表。 */
+const readArrayDimensions = (tokens: readonly Token[], start: number): { suffix: string; end: number } | null => {
+    let end = start;
+    let suffix = '';
+    while (tokens[end]?.text === '[') {
+        const size = tokens[end + 1];
+        if (size?.kind !== 'number' || !/^\d+$/.test(size.text) || tokens[end + 2]?.text !== ']')
+            return null;
+        suffix += `[${size.text}]`;
+        end += 3;
+    }
+    return { suffix, end };
+};
+
+/** 悬浮签名需要数组维度，普通成员补全仍使用基础类型。 */
+const findVariableSignatureType = (document: TextDocument, name: string, position: Position): string | null => {
+    const declaration = findVariableDeclaration(document, name, position);
+    if (!declaration)
+        return null;
+    const source = normalizedDocument(document);
+    const suffix = source.getText().slice(declaration.token.end, source.offsetAt(position));
+    const tokens = tokenize(suffix).filter(token => token.kind !== 'comment' && token.kind !== 'eof');
+    const dimensions = readArrayDimensions(tokens, 0);
+    return dimensions ? declaration.type + dimensions.suffix : null;
+};
+
 /** 把作用域查找结果映射为符号表可比较的声明位置。 */
 const findVariableDeclarationPosition = (document: TextDocument, name: string, position: Position): Position | null => {
     const declaration = findVariableDeclaration(document, name, position);
@@ -376,6 +402,8 @@ const isInsideComment = (document: TextDocument, position: Position): boolean =>
 export {
     readMemberAccessVariable,
     findVariableType,
+    findVariableSignatureType,
+    readArrayDimensions,
     findVariableDeclarationPosition,
     isDeclarationAt,
     readVectorComponentCount,
