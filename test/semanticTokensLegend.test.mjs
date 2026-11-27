@@ -58,9 +58,14 @@ test('legend 不包含重复项', () => {
 
 // ===== legend 与实际产出一致 =====
 
-test('三种语言默认启用语义高亮且扩展未注册 TextMate grammar', () => {
-    const { configurationDefaults, grammars } = readPackageJson().contributes;
-    assert.equal(grammars, undefined);
+test('TextMate 语法只注册到悬浮片段语言，三个源文件语言默认启用语义高亮', () => {
+    const { configurationDefaults, grammars, languages } = readPackageJson().contributes;
+    assert.deepEqual(grammars.map(grammar => grammar.language), ['shaderlab-hover']);
+    const hoverLanguage = languages.find(language => language.id === 'shaderlab-hover');
+    assert.ok(hoverLanguage.aliases.includes('shaderlab-hover'));
+    assert.equal(hoverLanguage.extensions, undefined);
+    const grammar = JSON.parse(fs.readFileSync(new URL(`../${grammars[0].path}`, import.meta.url), 'utf8'));
+    assert.equal(grammar.scopeName, grammars[0].scopeName);
     for (const language of ['shaderlab', 'hlsl', 'cg'])
         assert.equal(configurationDefaults[`[${language}]`]['editor.semanticHighlighting.enabled'], true);
 });

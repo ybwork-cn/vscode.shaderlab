@@ -397,3 +397,22 @@ test('实例化属性引用跳到声明宏的第二个参数', () => {
         range: { start, end: { line: start.line, character: start.character + '_Color'.length } },
     }]);
 });
+
+test('本地符号、内置函数和多候选签名使用悬浮专用代码围栏', () => {
+    const text = [
+        'Shader "x" {', 'HLSLPROGRAM',
+        'float Pick(float x) { return x; }',
+        'float2 Pick(float2 x) { return x; }',
+        'float F() { float local = 1; return saturate(local) + Pick(unknown); }',
+        'ENDHLSL', '}',
+    ].join('\n');
+    const document = open(text);
+    for (const [name, expected] of [
+        ['local)', /^```shaderlab-hover\nfloat local/],
+        ['saturate', /^```shaderlab-hover\n[^\n]*saturate\(/],
+        ['Pick(unknown)', /^```shaderlab-hover\nfloat Pick\(float x\)\nfloat2 Pick\(float2 x\)\n```/],
+    ]) {
+        const position = locate(text, 'float F()', name);
+        assert.match(provideHover(context, document, position, noToken)?.contents.value ?? '', expected);
+    }
+});

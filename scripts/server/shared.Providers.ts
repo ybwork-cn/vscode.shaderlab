@@ -11,6 +11,7 @@ import {
     WorkspaceSymbol,
 } from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { shaderHoverCodeBlock } from '../shaderHoverCodeBlock.js';
 import {
     ServerContext,
     SymbolLocation,
@@ -196,8 +197,8 @@ const getDefinitionText = (document: TextDocument, symbol: DocumentSymbol): stri
 /**
  * 构造 hover
  */
-const buildHover = (code: string, language: string, extraMarkdown?: string): Hover => {
-    let value = '```' + language + '\n' + code + '\n```';
+const buildHover = (code: string, extraMarkdown?: string): Hover => {
+    let value = shaderHoverCodeBlock(code);
     if (extraMarkdown)
         value += '\n\n' + extraMarkdown;
     return {
@@ -217,7 +218,6 @@ const buildSymbolHover = (
     location: SymbolLocation
 ): Hover => {
     const targetDocument = context.getDocument(location.uri) ?? fallbackDocument;
-    const language = targetDocument.languageId === 'shaderlab' ? 'hlsl' : targetDocument.languageId;
     const defText = getDefinitionText(targetDocument, location.symbol);
     const comment = extractDocComment(targetDocument, location.symbol.range.start.line);
 
@@ -227,7 +227,7 @@ const buildSymbolHover = (
     if (location.uri !== fallbackDocument.uri)
         extras.push(`*Defined in: ${location.uri}*`);
 
-    return buildHover(defText, language, extras.length > 0 ? extras.join('\n\n') : undefined);
+    return buildHover(defText, extras.length > 0 ? extras.join('\n\n') : undefined);
 };
 
 /**
@@ -326,7 +326,7 @@ const buildOverloadHover = (
     if (exact)
         return buildSymbolHover(context, document, exact);
     const signatures = withDocuments.map(({ candidate, source }) => getDefinitionText(source, candidate.symbol));
-    return buildHover([...new Set(signatures)].join('\n'), document.languageId === 'cg' ? 'cg' : 'hlsl');
+    return buildHover([...new Set(signatures)].join('\n'));
 };
 
 const readOverloadDocuments = (context: ServerContext, document: TextDocument, candidates: readonly SymbolLocation[]) =>

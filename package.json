@@ -73,6 +73,17 @@
                 "extensions": [
                     ".cg"
                 ]
+            },
+            {
+                "id": "shaderlab-hover",
+                "aliases": ["shaderlab-hover"]
+            }
+        ],
+        "grammars": [
+            {
+                "language": "shaderlab-hover",
+                "scopeName": "source.shaderlab.hover",
+                "path": "./syntaxes/shaderlab-hover.tmLanguage.json"
             }
         ],
         "configurationDefaults": {

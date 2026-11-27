@@ -1,4 +1,5 @@
 import {CompletionItem, CompletionItemKind, Hover, InsertTextFormat, MarkupKind} from 'vscode-languageserver';
+import { shaderHoverCodeBlock } from './shaderHoverCodeBlock.js';
 
 /**
  * HLSL Built-in Function Definition
@@ -395,7 +396,7 @@ const findFunctionByName = (name: string): HlslFunctionDef | undefined =>
 const createFunctionHover = (func: HlslFunctionDef): Hover => ({
     contents: {
         kind: MarkupKind.Markdown,
-        value: '```hlsl\n' + func.signature + '\n```\n\n' + func.description,
+        value: shaderHoverCodeBlock(func.signature) + '\n\n' + func.description,
     },
 });
 
