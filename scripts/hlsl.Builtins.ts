@@ -1,4 +1,4 @@
-import * as vscode from 'vscode';
+import {CompletionItem, CompletionItemKind, Hover, InsertTextFormat, MarkupKind} from 'vscode-languageserver';
 
 /**
  * HLSL Built-in Function Definition
@@ -324,76 +324,96 @@ const HLSL_ALL_SEMANTICS: HlslSemanticDef[] = [
 // ============================================================================
 // Utility Functions
 // ============================================================================
-
 /**
- * Create a completion item for an HLSL function
+ * 创建 HLSL 函数的补全项
  */
-const createFunctionCompletionItem = (func: HlslFunctionDef): vscode.CompletionItem => {
-    const item = new vscode.CompletionItem(func.name, vscode.CompletionItemKind.Function);
-    item.detail = func.signature;
-    item.documentation = new vscode.MarkdownString(func.description);
-
-    // Extract parameters for snippet
+const createFunctionCompletionItem = (func: HlslFunctionDef): CompletionItem => {
+    // 从签名中提取参数，生成 snippet 占位
     const paramsMatch = func.signature.match(/\(([^)]*)\)/);
+    let insertText = `${func.name}()`;
     if (paramsMatch && paramsMatch[1].trim()) {
         const params = paramsMatch[1].split(',').map((p, i) => {
             const paramName = p.trim().split(/\s+/).pop()?.replace(/[[\]]/g, '') || `param${i + 1}`;
             return `\${${i + 1}:${paramName}}`;
         });
-        item.insertText = new vscode.SnippetString(`${func.name}(${params.join(', ')})`);
-    } else {
-        item.insertText = new vscode.SnippetString(`${func.name}()`);
+        insertText = `${func.name}(${params.join(', ')})`;
     }
 
-    return item;
+    return {
+        label: func.name,
+        kind: CompletionItemKind.Function,
+        detail: func.signature,
+        documentation: {
+            kind: MarkupKind.Markdown,
+            value: func.description,
+        },
+        insertText,
+        insertTextFormat: InsertTextFormat.Snippet,
+    };
 };
 
 /**
- * Create a completion item for an HLSL type
+ * 创建 HLSL 类型的补全项
  */
-const createTypeCompletionItem = (typeName: string): vscode.CompletionItem => {
-    const item = new vscode.CompletionItem(typeName, vscode.CompletionItemKind.TypeParameter);
-    item.detail = 'HLSL Type';
-    return item;
+const createTypeCompletionItem = (typeName: string): CompletionItem => ({
+    label: typeName,
+    kind: CompletionItemKind.TypeParameter,
+    detail: 'HLSL Type',
+});
+
+/**
+ * 创建 HLSL 关键字的补全项
+ */
+const createKeywordCompletionItem = (keyword: string): CompletionItem => ({
+    label: keyword,
+    kind: CompletionItemKind.Keyword,
+    detail: 'HLSL Keyword',
+});
+
+/**
+ * 创建 HLSL 语义的补全项
+ */
+const createSemanticCompletionItem = (semantic: HlslSemanticDef): CompletionItem => ({
+    label: semantic.name,
+    kind: CompletionItemKind.EnumMember,
+    detail: `Semantic (${semantic.stage})`,
+    documentation: {
+        kind: MarkupKind.Markdown,
+        value: semantic.description,
+    },
+});
+
+/**
+ * 按名称查找内置函数
+ */
+const findFunctionByName = (name: string): HlslFunctionDef | undefined =>
+    HLSL_ALL_FUNCTIONS.find(f => f.name === name);
+
+/**
+ * 创建内置函数的 hover
+ */
+const createFunctionHover = (func: HlslFunctionDef): Hover => ({
+    contents: {
+        kind: MarkupKind.Markdown,
+        value: '```hlsl\n' + func.signature + '\n```\n\n' + func.description,
+    },
+});
+
+/**
+ * 直接按名称生成 hover（未找到时返回 null）
+ */
+const getBuiltinFunctionHover = (name: string): Hover | null => {
+    const func = findFunctionByName(name);
+    return func ? createFunctionHover(func) : null;
 };
 
 /**
- * Create a completion item for an HLSL keyword
+ * 按名称查找语义定义
  */
-const createKeywordCompletionItem = (keyword: string): vscode.CompletionItem => {
-    const item = new vscode.CompletionItem(keyword, vscode.CompletionItemKind.Keyword);
-    item.detail = 'HLSL Keyword';
-    return item;
-};
-
-/**
- * Create a completion item for an HLSL semantic
- */
-const createSemanticCompletionItem = (semantic: HlslSemanticDef): vscode.CompletionItem => {
-    const item = new vscode.CompletionItem(semantic.name, vscode.CompletionItemKind.EnumMember);
-    item.detail = `Semantic (${semantic.stage})`;
-    item.documentation = new vscode.MarkdownString(semantic.description);
-    return item;
-};
-
-/**
- * Find a function definition by name
- */
-const findFunctionByName = (name: string): HlslFunctionDef | undefined => {
-    return HLSL_ALL_FUNCTIONS.find(f => f.name === name);
-};
-
-/**
- * Create a hover for an HLSL built-in function
- */
-const createFunctionHover = (func: HlslFunctionDef): vscode.Hover => {
-    const hoverMessage = new vscode.MarkdownString();
-    hoverMessage.isTrusted = false;
-    hoverMessage.supportHtml = false;
-    hoverMessage.appendCodeblock(func.signature, 'hlsl');
-    hoverMessage.appendMarkdown(func.description);
-    return new vscode.Hover(hoverMessage);
-};
+const findSemanticByName = (name: string): HlslSemanticDef | undefined =>
+    HLSL_ALL_SEMANTICS.find(s =>
+        s.name.toLowerCase() === name.toLowerCase() ||
+        s.name.replace(/\d+$/, '').toLowerCase() === name.replace(/\d+$/, '').toLowerCase());
 
 export {
     HLSL_SCALAR_TYPES,
@@ -413,4 +433,6 @@ export {
     createSemanticCompletionItem,
     findFunctionByName,
     createFunctionHover,
+    getBuiltinFunctionHover,
+    findSemanticByName,
 };

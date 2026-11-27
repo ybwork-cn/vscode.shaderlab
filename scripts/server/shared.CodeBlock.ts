@@ -1,0 +1,211 @@
+import { Position, Range, TextDocument } from 'vscode-languageserver-textdocument';
+import { FoldingRange } from 'vscode-languageserver';
+import { tokenize, normalizeNewlines, Token } from './shared.Tokenizer.js';
+
+/**
+ * 代码段对应的源语言
+ */
+type CodeLanguage = 'hlsl' | 'cg';
+
+/**
+ * 代码段种类
+ * - program：可执行着色器程序段（HLSLPROGRAM / CGPROGRAM）
+ * - include：可复用的代码包含段（HLSLINCLUDE / CGINCLUDE）
+ */
+type CodeBlockKind = 'program' | 'include';
+
+/**
+ * 一个嵌入在 ShaderLab 中的代码段
+ */
+interface CodeBlock {
+    /** 起始标记，如 HLSLPROGRAM */
+    readonly startKeyword: string;
+    /** 结束标记，如 ENDHLSL */
+    readonly endKeyword: string;
+    /** 该代码段使用的着色器语言 */
+    readonly language: CodeLanguage;
+    /** 代码段种类 */
+    readonly kind: CodeBlockKind;
+    /** 起始标记所在行（0 基） */
+    readonly startLine: number;
+    /** 结束标记所在行（0 基） */
+    readonly endLine: number;
+    /** 起始标记在文档中的偏移 */
+    readonly startKeywordOffset: number;
+    /** 结束标记在文档中的偏移 */
+    readonly endKeywordOffset: number;
+    /** 起始标记的区间（不含换行） */
+    readonly startKeywordRange: Range;
+    /** 结束标记的区间（不含换行） */
+    readonly endKeywordRange: Range;
+    /** 代码体区间（位于起始标记行末与结束标记行首之间） */
+    readonly bodyRange: Range;
+    /** 代码体绝对起始偏移 */
+    readonly bodyStartOffset: number;
+    /** 代码体绝对结束偏移 */
+    readonly bodyEndOffset: number;
+    /** 代码体文本 */
+    readonly bodyText: string;
+}
+
+/**
+ * 代码段标记定义
+ */
+const codeBlockDefinitions: readonly {
+    startKeyword: string;
+    endKeyword: string;
+    language: CodeLanguage;
+    kind: CodeBlockKind;
+}[] = [
+    { startKeyword: 'HLSLPROGRAM', endKeyword: 'ENDHLSL', language: 'hlsl', kind: 'program' },
+    { startKeyword: 'HLSLINCLUDE', endKeyword: 'ENDHLSL', language: 'hlsl', kind: 'include' },
+    { startKeyword: 'CGPROGRAM', endKeyword: 'ENDCG', language: 'cg', kind: 'program' },
+    { startKeyword: 'CGINCLUDE', endKeyword: 'ENDCG', language: 'cg', kind: 'include' },
+];
+
+/**
+ * 是否为 shaderlab 文档（只有 shaderlab 文档才包含嵌入代码段）
+ */
+const isShaderLab = (languageId: string): boolean => languageId === 'shaderlab';
+
+/**
+ * 解析文档中所有嵌入代码段
+ *
+ * 基于词法 token 识别起止标记：标记必然是独立标识符 token，
+ * 因此不会误匹配字符串或注释中出现的同名文本。
+ */
+const parseCodeBlocks = (document: TextDocument, languageId: string): CodeBlock[] => {
+    if (!isShaderLab(languageId))
+        return [];
+
+    const text = normalizeNewlines(document.getText());
+    const tokens = tokenize(text).filter(t => t.kind !== 'eof');
+    const blocks: CodeBlock[] = [];
+
+    for (let index = 0; index < tokens.length; index++) {
+        const token = tokens[index];
+        if (token.kind !== 'identifier')
+            continue;
+
+        const definition = codeBlockDefinitions.find(d => d.startKeyword === token.text);
+        if (!definition)
+            continue;
+
+        // 向下查找配对的结束标记
+        let endToken: Token | null = null;
+        for (let next = index + 1; next < tokens.length; next++) {
+            if (tokens[next].kind === 'identifier' && tokens[next].text === definition.endKeyword) {
+                endToken = tokens[next];
+                break;
+            }
+        }
+        if (!endToken)
+            continue;
+
+        const startKeywordStart = token.start;
+        const startKeywordEnd = token.end;
+        const endKeywordStart = endToken.start;
+        const endKeywordEnd = endToken.end;
+
+        const startLineEnd = text.indexOf('\n', startKeywordStart);
+        const endLineStart = text.lastIndexOf('\n', endKeywordStart - 1) + 1;
+
+        // 代码体：起始标记所在行末尾的换行之后，到结束标记所在行开头之前
+        const bodyStartOffset = startLineEnd === -1 ? text.length : startLineEnd + 1;
+        const bodyEndOffset = endLineStart;
+
+        blocks.push({
+            startKeyword: definition.startKeyword,
+            endKeyword: definition.endKeyword,
+            language: definition.language,
+            kind: definition.kind,
+            startLine: document.positionAt(startKeywordStart).line,
+            endLine: document.positionAt(endKeywordStart).line,
+            startKeywordOffset: startKeywordStart,
+            endKeywordOffset: endKeywordStart,
+            startKeywordRange: {
+                start: document.positionAt(startKeywordStart),
+                end: document.positionAt(startKeywordEnd),
+            },
+            endKeywordRange: {
+                start: document.positionAt(endKeywordStart),
+                end: document.positionAt(endKeywordEnd),
+            },
+            bodyRange: {
+                start: document.positionAt(bodyStartOffset),
+                end: document.positionAt(bodyEndOffset),
+            },
+            bodyStartOffset,
+            bodyEndOffset,
+            bodyText: text.slice(bodyStartOffset, Math.max(bodyStartOffset, bodyEndOffset)),
+        });
+
+        // 跳过代码体内部的 token，避免代码体中的关键字被当成新的起始标记
+        while (index + 1 < tokens.length && tokens[index + 1].start < endKeywordEnd)
+            index++;
+    }
+
+    return blocks;
+};
+
+/**
+ * 判断位置是否落在某个代码段的代码体内（不含标记行）
+ */
+const findCodeBlockAt = (blocks: readonly CodeBlock[], position: Position): CodeBlock | null => {
+    for (const block of blocks) {
+        const { start, end } = block.bodyRange;
+        const afterStart =
+            position.line > start.line ||
+            (position.line === start.line && position.character >= start.character);
+        const beforeEnd =
+            position.line < end.line ||
+            (position.line === end.line && position.character <= end.character);
+        if (afterStart && beforeEnd)
+            return block;
+    }
+    return null;
+};
+
+/**
+ * 判断位置是否落在某个代码段的起始或结束标记上
+ */
+const findCodeBlockMarkerAt = (blocks: readonly CodeBlock[], position: Position): { block: CodeBlock; keyword: string } | null => {
+    for (const block of blocks) {
+        const inStart =
+            position.line === block.startKeywordRange.start.line &&
+            position.character >= block.startKeywordRange.start.character &&
+            position.character <= block.startKeywordRange.end.character;
+        if (inStart)
+            return { block, keyword: block.startKeyword };
+
+        const inEnd =
+            position.line === block.endKeywordRange.start.line &&
+            position.character >= block.endKeywordRange.start.character &&
+            position.character <= block.endKeywordRange.end.character;
+        if (inEnd)
+            return { block, keyword: block.endKeyword };
+    }
+    return null;
+};
+
+/**
+ * 代码段折叠范围
+ */
+const getCodeBlockFoldingRanges = (blocks: readonly CodeBlock[]): FoldingRange[] =>
+    blocks.map(block => ({
+        startLine: block.startLine,
+        endLine: block.endLine,
+        kind: 'region',
+    }));
+
+export {
+    CodeBlock,
+    CodeLanguage,
+    CodeBlockKind,
+    codeBlockDefinitions,
+    isShaderLab,
+    parseCodeBlocks,
+    findCodeBlockAt,
+    findCodeBlockMarkerAt,
+    getCodeBlockFoldingRanges,
+};

@@ -1,7 +1,7 @@
 {
     "name": "ybwork-shaderlab",
     "displayName": "Beautify ShaderLab",
-    "description": "ShaderLab高亮格式化插件",
+    "description": "ShaderLab高亮格式化插件（基于 LSP）",
     "version": "0.1.0",
     "publisher": "ybwork",
     "author": {
@@ -18,7 +18,9 @@
         "plugin",
         "format",
         "shaderlab",
-        "unity"
+        "unity",
+        "lsp",
+        "language-server"
     ],
     "engines": {
         "vscode": "^1.84.0"
@@ -29,7 +31,8 @@
     ],
     "activationEvents": [
         "onLanguage:shaderlab",
-        "onLanguage:hlsl"
+        "onLanguage:hlsl",
+        "onLanguage:cg"
     ],
     "main": "./dist/extension.js",
     "contributes": {
@@ -64,6 +67,12 @@
                     ".hlsli",
                     ".compute"
                 ]
+            },
+            {
+                "id": "cg",
+                "extensions": [
+                    ".cg"
+                ]
             }
         ],
         "grammars": [
@@ -76,6 +85,91 @@
                 "language": "hlsl",
                 "scopeName": "source.hlsl",
                 "path": "./syntaxes/hlsl.tmLanguage.json"
+            },
+            {
+                "language": "cg",
+                "scopeName": "source.cg",
+                "path": "./syntaxes/cg.tmLanguage.json"
+            }
+        ],
+        "semanticTokenScopes": [
+            {
+                "language": "shaderlab",
+                "scopes": {
+                    "type": [
+                        "storage.type.shaderlab"
+                    ],
+                    "struct": [
+                        "entity.name.type.struct.shaderlab"
+                    ],
+                    "property": [
+                        "variable.other.property.shaderlab"
+                    ],
+                    "variable": [
+                        "variable.other.shaderlab"
+                    ],
+                    "method": [
+                        "entity.name.function.shaderlab"
+                    ],
+                    "macro": [
+                        "entity.name.function.preprocessor.shaderlab"
+                    ],
+                    "keyword": [
+                        "keyword.other.shaderlab"
+                    ]
+                }
+            },
+            {
+                "language": "hlsl",
+                "scopes": {
+                    "type": [
+                        "storage.type.hlsl"
+                    ],
+                    "struct": [
+                        "entity.name.type.struct.hlsl"
+                    ],
+                    "property": [
+                        "variable.other.property.hlsl"
+                    ],
+                    "variable": [
+                        "variable.other.hlsl"
+                    ],
+                    "method": [
+                        "entity.name.function.hlsl"
+                    ],
+                    "macro": [
+                        "entity.name.function.preprocessor.hlsl"
+                    ],
+                    "keyword": [
+                        "keyword.other.hlsl"
+                    ]
+                }
+            },
+            {
+                "language": "cg",
+                "scopes": {
+                    "type": [
+                        "storage.type.cg"
+                    ],
+                    "struct": [
+                        "entity.name.type.struct.cg"
+                    ],
+                    "property": [
+                        "variable.other.property.cg"
+                    ],
+                    "variable": [
+                        "variable.other.cg"
+                    ],
+                    "method": [
+                        "entity.name.function.cg"
+                    ],
+                    "macro": [
+                        "entity.name.function.preprocessor.cg"
+                    ],
+                    "keyword": [
+                        "keyword.other.cg"
+                    ]
+                }
             }
         ],
         "configuration": [
@@ -89,18 +183,23 @@
         "vscode:prepublish": "npm run compile",
         "compile": "tsc -p ./",
         "watch": "tsc -watch -p ./",
-        "pretest": "npm run compile && npm run lint",
         "lint": "eslint scripts --ext .ts",
-        "test": "node ./out/test/runTest.js",
+        "pretest": "npm run compile",
+        "test": "node --test \"test/**/*.test.mjs\"",
         "package": "vsce package"
+    },
+    "dependencies": {
+        "vscode-languageclient": "^9.0.1",
+        "vscode-languageserver": "^9.0.1",
+        "vscode-languageserver-textdocument": "^1.0.11"
     },
     "devDependencies": {
         "@types/node": "^20.4.5",
         "@types/vscode": "^1.84.1",
         "@typescript-eslint/eslint-plugin": "^7.0.0",
         "@typescript-eslint/parser": "^7.0.0",
+        "@vscode/vsce": "^2.15.0",
         "eslint": "^8.57.0",
-        "typescript": "^5.1.3",
-        "@vscode/vsce": "^2.15.0"
+        "typescript": "^5.1.3"
     }
 }

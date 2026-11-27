@@ -2,17 +2,20 @@ name: CI/CD
 
 on:
   push:
+    branches:
+      - "master"
+      - "develop"
     tags:
       - "[0-9]*.[0-9]*.[0-9]*"    # e.g. 1.0.0, 20.15.10
       - "[0-9]*.[0-9]*.[0-9]*-*"  # e.g. 1.0.0-beta, 1.0.0-rc.1
   pull_request:
     branches:
-      - "main"
       - "master"
+      - "develop"
 
 jobs:
   build:
-    name: Build and Test
+    name: Build, Lint and Test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +25,8 @@ jobs:
       - run: npm install
       - run: npm run compile
       - run: npm run lint
+      # 单元测试依赖编译产物（dist/），因此必须在 compile 之后执行
+      - run: npm test
 
   release:
     name: Release

@@ -13,6 +13,16 @@
       "outFiles": [
         "${workspaceFolder}/dist/**/*.js"
       ]
+    },
+    {
+      "name": "Attach to Language Server",
+      "type": "node",
+      "request": "attach",
+      "port": 6010,
+      "restart": true,
+      "outFiles": [
+        "${workspaceFolder}/dist/server/**/*.js"
+      ]
     }
   ]
 }
