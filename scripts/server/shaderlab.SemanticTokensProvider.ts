@@ -12,6 +12,7 @@ import { Token, tokenize } from './shared.Tokenizer.js';
 const tokenTypes = [
     'type', 'struct', 'variable', 'property', 'method', 'macro', 'keyword',
     'comment', 'string', 'number', 'operator', 'parameter', 'decorator', 'enumMember', 'function',
+    'shaderPragma', 'shaderPragmaStage', 'shaderPragmaEntryPoint',
 ] as const;
 const tokenModifiers = ['declaration', 'defaultLibrary'] as const;
 const legend: SemanticTokensLegend = { tokenTypes: [...tokenTypes], tokenModifiers: [...tokenModifiers] };
@@ -150,14 +151,34 @@ const classifyToken = (token: Token, shader: boolean, previous?: Token, next?: T
     return undefined;
 };
 
+// Unity 的 pragma 参数位置决定着色，避免把阶段和入口名当成普通 HLSL 标识符。
+const highlightPragma = (operand: string, offset: number, highlights: Highlight[]): void => {
+    const parts = tokenize(operand, false);
+    const option = parts[0];
+    const stage = option.text === 'vertex' || option.text === 'fragment';
+    for (const [index, part] of parts.entries()) {
+        let type = lexicalStyles.get(part.kind);
+        if (index === 0 && part.kind === 'identifier')
+            type = stage ? 'shaderPragmaStage' : 'shaderPragma';
+        if (index === 1 && stage && part.kind === 'identifier')
+            type = 'shaderPragmaEntryPoint';
+        if (type)
+            highlights.push({ start: offset + part.start, end: offset + part.end, type });
+    }
+};
 const highlightDirective = (token: Token, highlights: Highlight[], macroNames: Set<string>): void => {
     const head = /^#[\t ]*([a-zA-Z_]\w*)/.exec(token.text);
     if (!head)
         return;
     const end = token.start + head[0].length;
-    highlights.push({ start: token.start, end, type: 'keyword' });
     const directive = head[1];
     const operand = token.text.slice(head[0].length);
+    if (directive === 'pragma') {
+        highlights.push({ start: token.start, end, type: 'shaderPragma' });
+        highlightPragma(operand, end, highlights);
+        return;
+    }
+    highlights.push({ start: token.start, end, type: 'keyword' });
     const path = directive === 'include' || directive === 'include_with_pragmas' ? /^[\t ]*(<[^>\n]*>)/.exec(operand) : null;
     const consumed = path?.[0].length ?? 0;
     if (path)

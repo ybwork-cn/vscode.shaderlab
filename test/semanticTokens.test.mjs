@@ -235,3 +235,69 @@ test('CG 的 fixed 系列类型在独立文件和嵌入段均正确着色', () =
     assert.deepEqual(types(highlightedText('shaderlab', ['Shader "x" {', 'CGPROGRAM', ...lines, 'ENDCG', '}'])),
         ['fixed4', 'fixed2', 'fixed4']);
 });
+
+test('ShaderLab 的 pragma 分别标记指令、阶段、入口函数和数字', () => {
+    const lines = [
+        '      #pragma target 3.5',
+        '      #pragma vertex vert',
+        '      #pragma fragment frag',
+        '      #pragma shader_feature_local _ RESCUER_UNIFORM',
+        '      #pragma multi_compile_instancing',
+        '      #pragma fragment // 尚未填写入口函数',
+    ];
+    const tokens = highlightedText('shaderlab', ['Shader "x" {', 'HLSLPROGRAM', ...lines, 'ENDHLSL', '}'], '\r\n');
+    assert.deepEqual(tokens.filter(token => token.line >= 2 && token.line < 2 + lines.length)
+        .map(({ line, text, type }) => [line - 2, text, type]), [
+        [0, '#pragma', 'shaderPragma'], [0, 'target', 'shaderPragma'], [0, '3.5', 'number'],
+        [1, '#pragma', 'shaderPragma'], [1, 'vertex', 'shaderPragmaStage'], [1, 'vert', 'shaderPragmaEntryPoint'],
+        [2, '#pragma', 'shaderPragma'], [2, 'fragment', 'shaderPragmaStage'], [2, 'frag', 'shaderPragmaEntryPoint'],
+        [3, '#pragma', 'shaderPragma'], [3, 'shader_feature_local', 'shaderPragma'],
+        [4, '#pragma', 'shaderPragma'], [4, 'multi_compile_instancing', 'shaderPragma'],
+        [5, '#pragma', 'shaderPragma'], [5, 'fragment', 'shaderPragmaStage'], [5, '// 尚未填写入口函数', 'comment'],
+    ]);
+});
+
+test('Unity 纹理和采样器宏仅将顶层声明的参数标为变量定义', () => {
+    const lines = [
+        'TEXTURE2D(_MainTex);',
+        'SAMPLER(sampler_MainTex);',
+        'TEXTURE2D(',
+        '    /* 声明名称 */ _Positions);',
+        'SAMPLER(sampler_Positions);',
+        'TEXTURE2D(invalid, extra);',
+        'void F() { SAMPLER(localCall); }',
+        'float value = TEXTURE2D(expressionArgument);',
+    ];
+    for (const language of ['hlsl', 'cg', 'shaderlab']) {
+        const source = language === 'shaderlab' ? ['Shader "x" {', 'HLSLPROGRAM', ...lines, 'ENDHLSL', '}'] : lines;
+        const tokens = highlightedText(language, source, '\r\n');
+        const argumentsToCheck = new Set([
+            '_MainTex', 'sampler_MainTex', '_Positions', 'sampler_Positions',
+            'invalid', 'extra', 'localCall', 'expressionArgument',
+        ]);
+        assert.deepEqual(tokens.filter(token => token.type === 'variable' && (token.modifiers & 1)
+            && argumentsToCheck.has(token.text)).map(token => token.text),
+        ['_MainTex', 'sampler_MainTex', '_Positions', 'sampler_Positions'], language);
+    }
+});
+
+test('Unity 实例化属性宏的第二个参数在无分号时仍标为变量声明', () => {
+    const names = ['_StartFrame', '_FrameCount', '_Duration', '_Phase', '_Color'];
+    const lines = [
+        'UNITY_INSTANCING_BUFFER_START(Props)',
+        ...names.map((name, index) => `UNITY_DEFINE_INSTANCED_PROP(${index === 4 ? 'float4' : 'float'}, ${name})`),
+        'UNITY_INSTANCING_BUFFER_END(Props)',
+        'TEXTURE2D(_AfterBuffer);',
+        'void F() { UNITY_DEFINE_INSTANCED_PROP(float, _Nested) }',
+        'float value = UNITY_DEFINE_INSTANCED_PROP(float, _Expression);',
+    ];
+    for (const language of ['hlsl', 'cg', 'shaderlab']) {
+        const source = language === 'shaderlab' ? ['Shader "x" {', 'HLSLPROGRAM', ...lines, 'ENDHLSL', '}'] : lines;
+        const tokens = highlightedText(language, source, '\r\n');
+        const argumentsToCheck = new Set([...names, '_AfterBuffer', '_Nested', '_Expression']);
+        assert.deepEqual(tokens.filter(token => token.type === 'variable' && (token.modifiers & 1)
+            && argumentsToCheck.has(token.text)).map(token => token.text), [...names, '_AfterBuffer'], language);
+        const color = tokens.find(token => token.text === '_Color');
+        assert.ok(tokens.some(token => token.line === color.line && token.text === 'float4' && token.type === 'type'), language);
+    }
+});

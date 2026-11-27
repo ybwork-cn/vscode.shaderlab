@@ -160,6 +160,81 @@ const parseResourceDeclarations = (
     }
 };
 
+const resourceMacroTypes: ReadonlyMap<string, string> = new Map([
+    ['TEXTURE2D', 'Texture2D'],
+    ['SAMPLER', 'SamplerState'],
+]);
+const instancedPropertyMacro = 'UNITY_DEFINE_INSTANCED_PROP';
+const instancingBufferMacros = new Set(['UNITY_INSTANCING_BUFFER_START', 'UNITY_INSTANCING_BUFFER_END']);
+
+type MacroDeclaration = { name: Token; detail: string; endIndex: number };
+
+const readResourceMacro = (tokens: readonly Token[], index: number): MacroDeclaration | null => {
+    const [macro, open, name, close, semicolon] = tokens.slice(index, index + 5);
+    const detail = resourceMacroTypes.get(macro.text);
+    if (!detail || open?.text !== '(' || name?.kind !== 'identifier' || close?.text !== ')' || semicolon?.text !== ';')
+        return null;
+    return { name, detail, endIndex: index + 4 };
+};
+
+const readInstancedProperty = (tokens: readonly Token[], index: number): MacroDeclaration | null => {
+    const [, open, type, comma, name, close] = tokens.slice(index, index + 6);
+    if (open?.text !== '(' || type?.kind !== 'identifier' || comma?.text !== ','
+        || name?.kind !== 'identifier' || close?.text !== ')')
+        return null;
+    return { name, detail: type.text, endIndex: index + 5 };
+};
+
+const isInstancingBufferBoundary = (tokens: readonly Token[], index: number): boolean => {
+    const [macro, open, name, close] = tokens.slice(index, index + 4);
+    return instancingBufferMacros.has(macro.text) && open?.text === '('
+        && name?.kind === 'identifier' && close?.text === ')';
+};
+
+// Unity 的实例化缓冲区边界和属性声明由宏展开，源代码中允许省略分号。
+// 只在代码段的顶层语句起点识别，避免把表达式或函数中的调用收集为全局变量。
+const parseDeclarationMacros = (
+    context: ParseContext, parentSymbol: SymbolNode, startOffset: number, endOffset: number,
+): void => {
+    const tokens = tokensInRange(context, startOffset, endOffset)
+        .filter(token => token.kind !== 'comment' && token.kind !== 'preprocessor');
+    let depth = 0;
+    let statementStart = true;
+    for (let index = 0; index < tokens.length; index++) {
+        if (context.token.isCancellationRequested)
+            return;
+
+        const token = tokens[index];
+        if (depth === 0 && statementStart) {
+            const declaration = token.text === instancedPropertyMacro ? readInstancedProperty(tokens, index)
+                : readResourceMacro(tokens, index);
+            if (declaration) {
+                const { name, detail, endIndex } = declaration;
+                parentSymbol.children.push(createSymbol(
+                    name.text,
+                    detail,
+                    SymbolKind.Variable,
+                    createRangeFromOffsets(context, token.start, tokens[endIndex].end),
+                    createRangeFromOffsets(context, name.start, name.end)
+                ));
+                index = endIndex;
+                continue;
+            }
+            if (isInstancingBufferBoundary(tokens, index)) {
+                index += 3;
+                continue;
+            }
+        }
+        if (token.kind === 'punct' && token.text.length === 1) {
+            if ('([{'.includes(token.text))
+                depth++;
+            else if (')]}'.includes(token.text))
+                depth = Math.max(depth - 1, 0);
+        }
+        statementStart = token.text === ';' || token.text === '}';
+    }
+};
+
 /**
  * 解析一段代码内的全部资源声明（纹理 + Buffer）
  */
@@ -171,6 +246,7 @@ const parseResourceTypes = (
 ): void => {
     parseResourceDeclarations(context, parentSymbol, startOffset, endOffset, textureTypes);
     parseResourceDeclarations(context, parentSymbol, startOffset, endOffset, bufferTypes);
+    parseDeclarationMacros(context, parentSymbol, startOffset, endOffset);
 };
 
 /**

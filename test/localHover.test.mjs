@@ -364,3 +364,36 @@ test('Definition selects a unique exact overload and preserves ambiguous candida
     assert.deepEqual(targets('float3 G'), [1]);
     assert.deepEqual(targets('float3 H'), [0, 1]);
 });
+
+test('纹理和采样器的引用跳到声明宏的参数', () => {
+    const text = [
+        'Shader "x" {', 'HLSLPROGRAM', 'TEXTURE2D(_MainTex);', 'SAMPLER(sampler_MainTex);',
+        'float4 F(float2 uv) { return SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv); }',
+        'ENDHLSL', '}',
+    ].join('\n');
+    const document = open(text);
+    for (const [macro, name] of [['TEXTURE2D', '_MainTex'], ['SAMPLER', 'sampler_MainTex']]) {
+        const start = locate(text, `${macro}(${name})`, name);
+        const reference = locate(text, 'return SAMPLE_TEXTURE2D', name);
+        const definitions = provideDefinition(context, document, reference, noToken);
+        assert.deepEqual(definitions, [{
+            uri: document.uri,
+            range: { start, end: { line: start.line, character: start.character + name.length } },
+        }]);
+    }
+});
+
+test('实例化属性引用跳到声明宏的第二个参数', () => {
+    const text = [
+        'Shader "x" {', 'CGPROGRAM', 'UNITY_INSTANCING_BUFFER_START(Props)',
+        'UNITY_DEFINE_INSTANCED_PROP(float4, _Color)', 'UNITY_INSTANCING_BUFFER_END(Props)',
+        'float4 F() { return UNITY_ACCESS_INSTANCED_PROP(Props, _Color); }', 'ENDCG', '}',
+    ].join('\n');
+    const document = open(text);
+    const start = locate(text, 'UNITY_DEFINE_INSTANCED_PROP', '_Color');
+    const reference = locate(text, 'return UNITY_ACCESS_INSTANCED_PROP', '_Color');
+    assert.deepEqual(provideDefinition(context, document, reference, noToken), [{
+        uri: document.uri,
+        range: { start, end: { line: start.line, character: start.character + '_Color'.length } },
+    }]);
+});

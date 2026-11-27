@@ -80,6 +80,11 @@
             "[hlsl]": { "editor.semanticHighlighting.enabled": true },
             "[cg]": { "editor.semanticHighlighting.enabled": true }
         },
+        "semanticTokenTypes": [
+            { "id": "shaderPragma", "superType": "keyword", "description": "Shader pragma directive and option" },
+            { "id": "shaderPragmaStage", "superType": "keyword", "description": "Shader stage named by a pragma" },
+            { "id": "shaderPragmaEntryPoint", "superType": "function", "description": "Shader entry point named by a pragma" }
+        ],
         "semanticTokenScopes": [
             {
                 "language": "shaderlab",
@@ -98,7 +103,10 @@
                     "parameter": ["variable.parameter.shaderlab"],
                     "decorator": ["support.type.attributename.shaderlab"],
                     "enumMember": ["constant.language.shaderlab"],
-                    "function": ["support.function.shaderlab"]
+                    "function": ["support.function.shaderlab"],
+                    "shaderPragma": ["keyword.define.shaderlab"],
+                    "shaderPragmaStage": ["keyword.type.shaderlab"],
+                    "shaderPragmaEntryPoint": ["support.function.hlsl"]
                 }
             },
             {
@@ -118,7 +126,10 @@
                     "parameter": ["variable.parameter.hlsl"],
                     "decorator": ["entity.name.function.decorator.hlsl"],
                     "enumMember": ["constant.language.hlsl"],
-                    "function": ["support.function.hlsl"]
+                    "function": ["support.function.hlsl"],
+                    "shaderPragma": ["keyword.control.preprocessor.hlsl"],
+                    "shaderPragmaStage": ["keyword.type.shaderlab"],
+                    "shaderPragmaEntryPoint": ["support.function.hlsl"]
                 }
             },
             {
@@ -138,7 +149,10 @@
                     "parameter": ["variable.parameter.cg"],
                     "decorator": ["entity.name.function.decorator.cg"],
                     "enumMember": ["constant.language.cg"],
-                    "function": ["support.function.cg"]
+                    "function": ["support.function.cg"],
+                    "shaderPragma": ["keyword.control.preprocessor.hlsl"],
+                    "shaderPragmaStage": ["keyword.type.shaderlab"],
+                    "shaderPragmaEntryPoint": ["support.function.hlsl"]
                 }
             }
         ],
