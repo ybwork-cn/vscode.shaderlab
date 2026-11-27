@@ -72,8 +72,9 @@ const getPreprocessorEffect = (line: OutputLine): { before: number; after: numbe
 /**
  * 渲染单个逻辑行（含缩进与行尾注释对齐）
  */
-const renderOutputLine = (line: OutputLine, level: number, tabSize: number): string => {
-    const indent = ' '.repeat(Math.max(0, level) * tabSize);
+const renderOutputLine = (line: OutputLine, level: number, tabSize: number, insertSpaces = true): string => {
+    const depth = Math.max(0, level);
+    const indent = insertSpaces ? ' '.repeat(depth * tabSize) : '\t'.repeat(depth);
 
     if (line.isCommentOnly)
         return indent + line.tokens[0].text;
@@ -144,9 +145,9 @@ const computeRenderLevel = (level: number, parenDepth: number, metrics: LineMetr
 };
 
 /**
- * 计算所有行的缩进层级并输出最终文本
+ * 按全文缩进上下文渲染，每个结果与一个逻辑行对应，可包含多行注释。
  */
-const renderLines = (lines: readonly OutputLine[], inCodeFlags: readonly boolean[], tabSize: number): string => {
+const renderLogicalLines = (lines: readonly OutputLine[], tabSize: number, insertSpaces: boolean): string[] => {
     const output: string[] = [];
     let level = 0;
     /** 未闭合圆括号的层数，用于多行签名/参数列表的续行缩进 */
@@ -163,10 +164,7 @@ const renderLines = (lines: readonly OutputLine[], inCodeFlags: readonly boolean
         const metrics = measureLine(line);
         const renderLevel = computeRenderLevel(level, parenDepth, metrics);
 
-        if (line.blankLinesBefore > 0)
-            output.push('');
-
-        output.push(renderOutputLine(line, renderLevel, tabSize));
+        output.push(renderOutputLine(line, renderLevel, tabSize, insertSpaces));
 
         // 用本行净变化更新层级，避免重复配平
         if (!metrics.isInlineEmptyBlock)
@@ -181,15 +179,11 @@ const renderLines = (lines: readonly OutputLine[], inCodeFlags: readonly boolean
             level = 0;
     }
 
-    // 去掉尾部多余空行，保留单个结尾换行
-    while (output.length > 0 && output[output.length - 1] === '')
-        output.pop();
-
-    return output.join('\n') + '\n';
+    return output;
 };
 
 export {
-    renderLines,
+    renderLogicalLines,
     renderOutputLine,
     getPreprocessorEffect,
 };

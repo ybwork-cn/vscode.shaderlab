@@ -2,7 +2,8 @@ import { DocumentSymbol, SymbolKind, Position, Range } from 'vscode-languageserv
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { CancellationToken } from 'vscode-languageserver';
 import { BracketInfo } from './shared.DocumentStructure.js';
-import { Token, tokenize, normalizeNewlines } from './shared.Tokenizer.js';
+import { Token, tokenize } from './shared.Tokenizer.js';
+import { normalizedDocument } from './shared.TextUtils.js';
 
 /**
  * 基于 token 的符号解析
@@ -36,9 +37,10 @@ const createParseContext = (
     token: CancellationToken,
     reservedVariableTypes: ReadonlySet<string> = new Set()
 ): ParseContext => {
-    const tokens = tokenize(normalizeNewlines(document.getText())).filter(t => t.kind !== 'eof');
+    const source = normalizedDocument(document);
+    const tokens = tokenize(source.getText()).filter(t => t.kind !== 'eof');
     return {
-        document,
+        document: source,
         token,
         tokens,
         tokenStarts: tokens.map(t => t.start),

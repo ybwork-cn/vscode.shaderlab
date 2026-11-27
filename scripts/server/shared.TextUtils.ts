@@ -1,4 +1,15 @@
 import { Position, Range, TextDocument } from 'vscode-languageserver-textdocument';
+import { normalizeNewlines } from './shared.Tokenizer.js';
+
+/** 为词法偏移提供同一份 LF 文本及对应的行列映射。 */
+const normalizedDocument = (document: TextDocument): TextDocument => {
+    const original = document.getText();
+    if (!original.includes('\r'))
+        return document;
+    return TextDocument.create(document.uri, document.languageId, document.version, normalizeNewlines(original));
+};
+
+export { normalizedDocument };
 
 /**
  * 是否为标识符字符（字母、数字、下划线）

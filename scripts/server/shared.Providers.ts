@@ -343,10 +343,16 @@ const provideDefinition = (
     const results: Location[] = [];
     const cached = cache.getCachedDocument(document);
 
-    // 同文件内（由内向外）
+    // 优先解析当前作用域，避免同名全局符号遮盖局部定义。
     const local = findSymbolInStack(document.uri, word, cached.getSymbolStack(position));
-    if (local)
+    if (local) {
         results.push({ uri: local.uri, range: local.symbol.selectionRange });
+    }
+    else {
+        const ownSymbols = cached.queryExportedSymbols(symbol => symbol.name === word);
+        for (const symbol of ownSymbols)
+            results.push({ uri: document.uri, range: symbol.selectionRange });
+    }
 
     // include 链（只处理文档顶级导出符号）
     cached.foreachIncludeRecursion(context, token, target => {

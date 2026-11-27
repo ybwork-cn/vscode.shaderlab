@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { TextDocument } = require('vscode-languageserver-textdocument');
 const { buildDocumentSymbols } = require('../dist/server/shaderlab.DocumentSymbolProvider.js');
+const { buildHlslDocumentSymbols } = require('../dist/server/hlsl.DocumentSymbolProvider.js');
 const { provideHover, provideDefinition } = require('../dist/server/shared.Providers.js');
 const { initSymbolCache } = require('../dist/server/shared.SymbolCache.js');
 
@@ -19,7 +20,9 @@ const documents = new Map();
 const context = {
     workspaceFolders: [],
     getDocument: (uri) => documents.get(uri) ?? null,
-    getDocumentSymbols: (document) => buildDocumentSymbols(document, noToken),
+    getDocumentSymbols: (document) => document.languageId === 'shaderlab'
+        ? buildDocumentSymbols(document, noToken)
+        : buildHlslDocumentSymbols(document, noToken),
 };
 initSymbolCache(context);
 
@@ -259,4 +262,26 @@ test('注释位置不产生误导性 hover', () => {
     // 注释中的词没有对应符号，允许 null
     const hover = provideHover(context, document, position, noToken);
     assert.ok(hover === null || typeof hover === 'object');
+});
+
+test('HLSL 函数可跳转到同文件的全局变量，并优先返回同名局部变量', () => {
+    const text = [
+        'float GlobalValue;',
+        'float F() { return GlobalValue; }',
+        'float G() {',
+        '    float GlobalValue = 1;',
+        '    return GlobalValue;',
+        '}', '',
+    ].join('\n');
+    const doc = TextDocument.create('file:///definition-global.hlsl', 'hlsl', 1, text);
+    documents.set(doc.uri, doc);
+    for (const [useLine, declarationLine] of [[1, 0], [4, 3]]) {
+        const position = locate(text, useLine === 1 ? 'float F()' : '    return', 'GlobalValue');
+        assert.equal(position.line, useLine);
+        const results = provideDefinition(context, doc, position, noToken);
+        assert.equal(results.length, 1);
+        assert.equal(results[0].uri, doc.uri);
+        assert.equal(results[0].range.start.line, declarationLine);
+        assert.equal(doc.getText(results[0].range), 'GlobalValue');
+    }
 });

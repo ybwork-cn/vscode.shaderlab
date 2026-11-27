@@ -242,3 +242,22 @@ test('codeBlock：非 shaderlab 文档无代码段', () => {
     const blocks = parseCodeBlocks(TextDocument.create('file:///t.hlsl', 'hlsl', 1, 'HLSLPROGRAM\nENDHLSL\n'), 'hlsl');
     assert.deepEqual(blocks, []);
 });
+
+test('CRLF：代码段标记、代码体和段内符号使用正确的行列', () => {
+    const lines = [
+        'Shader "CRLF"', '{', '    SubShader', '    {', '        Pass', '        {',
+        '            HLSLPROGRAM', '            float GlobalValue;', '            ENDHLSL',
+        '        }', '    }', '}', '',
+    ];
+    const doc = TextDocument.create('file:///crlf.shader', 'shaderlab', 1, lines.join('\r\n'));
+    const [block] = parseCodeBlocks(doc, 'shaderlab');
+    assert.equal(block.startLine, 6);
+    assert.equal(block.endLine, 8);
+    assert.equal(doc.getText(block.startKeywordRange), 'HLSLPROGRAM');
+    assert.equal(doc.getText(block.endKeywordRange), 'ENDHLSL');
+    assert.equal(doc.getText(block.bodyRange), lines[7] + '\r\n');
+
+    const symbol = find(buildDocumentSymbols(doc, noCancel), 'GlobalValue');
+    assert.ok(symbol);
+    assert.equal(doc.getText(symbol.selectionRange), 'GlobalValue');
+});

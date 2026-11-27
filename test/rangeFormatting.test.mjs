@@ -272,3 +272,40 @@ test('代码段内的空块区间格式化展开为多行', () => {
     assert.ok(edit.newText.includes('void F()\n'), JSON.stringify(edit.newText));
     assert.ok(edit.newText.includes('{') && edit.newText.includes('}'), JSON.stringify(edit.newText));
 });
+
+test('多行注释之后的选区格式化保留原代码和相邻空行', () => {
+    const text = '/* first\n * second\n */\nfloat a=1;\n\nfloat b=2;\n';
+    const doc = makeDoc(text, 'hlsl');
+    const range = { start: { line: 3, character: 0 }, end: { line: 3, character: 10 } };
+    const [edit] = provideRangeFormattingEdits(doc, range, options, noToken);
+    assert.equal(applyEdit(text, edit), text.replace('float a=1;', 'float a = 1;'));
+});
+
+test('选中多行块注释内部时包含整个注释和共享的原文行', () => {
+    const text = 'void F() {\n/* first\n * second\n */float a=1;\nfloat b=2;\n}\n';
+    const doc = makeDoc(text, 'hlsl');
+    const range = { start: { line: 2, character: 0 }, end: { line: 2, character: 8 } };
+    const [edit] = provideRangeFormattingEdits(doc, range, options, noToken);
+    assert.deepEqual(edit.range, { start: { line: 1, character: 0 }, end: { line: 4, character: 0 } });
+    assert.equal(applyEdit(text, edit), 'void F() {\n    /* first\n * second\n */\n    float a = 1;\nfloat b=2;\n}\n');
+});
+
+test('结束于下一行第零列的选区不编辑该行并保留 CRLF', () => {
+    const text = 'float a=1;\r\nfloat b=2;\r\n';
+    const doc = makeDoc(text, 'hlsl');
+    const range = { start: { line: 0, character: 0 }, end: { line: 1, character: 0 } };
+    const [edit] = provideRangeFormattingEdits(doc, range, options, noToken);
+    assert.deepEqual(edit.range, range);
+    assert.equal(applyEdit(text, edit), 'float a = 1;\r\nfloat b=2;\r\n');
+});
+
+test('全文和选区格式化均遵守 Tab 缩进设置', () => {
+    const text = 'void F() {\nfloat a=1;\n}\n';
+    const doc = makeDoc(text, 'hlsl');
+    const tabs = { tabSize: 4, insertSpaces: false };
+    const range = { start: { line: 1, character: 0 }, end: { line: 1, character: 10 } };
+    const [full] = provideDocumentFormattingEdits(doc, tabs, noToken);
+    const [partial] = provideRangeFormattingEdits(doc, range, tabs, noToken);
+    assert.equal(full.newText, 'void F() {\n\tfloat a = 1;\n}\n');
+    assert.equal(partial.newText, '\tfloat a = 1;\n');
+});

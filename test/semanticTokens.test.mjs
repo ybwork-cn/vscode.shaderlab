@@ -154,3 +154,11 @@ void F()
     assert.ok(decoded.some(t => t.type === 'struct'), '应有 struct 标记');
     assert.ok(decoded.some(t => t.type === 'method'), '应有 method 标记');
 });
+
+test('CRLF：嵌入代码段的两个标记均生成正确的语义标记', () => {
+    const lines = ['Shader "CRLF"', '{', '', '    HLSLPROGRAM', '    float f;', '    ENDHLSL', '}'];
+    const doc = TextDocument.create('file:///crlf.shader', 'shaderlab', 1, lines.join('\r\n'));
+    const tokens = decodeTokens(buildSemanticTokens(doc, d => buildDocumentSymbols(d, noCancel)).data);
+    assert.ok(tokens.some(t => t.type === 'keyword' && t.line === 3 && t.char === 4 && t.length === 11));
+    assert.ok(tokens.some(t => t.type === 'keyword' && t.line === 5 && t.char === 4 && t.length === 7));
+});

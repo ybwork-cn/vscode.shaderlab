@@ -1,6 +1,7 @@
 import { Position, Range, TextDocument } from 'vscode-languageserver-textdocument';
 import { FoldingRange } from 'vscode-languageserver';
-import { tokenize, normalizeNewlines, Token } from './shared.Tokenizer.js';
+import { tokenize, Token } from './shared.Tokenizer.js';
+import { normalizedDocument } from './shared.TextUtils.js';
 
 /**
  * 代码段对应的源语言
@@ -30,9 +31,9 @@ interface CodeBlock {
     readonly startLine: number;
     /** 结束标记所在行（0 基） */
     readonly endLine: number;
-    /** 起始标记在文档中的偏移 */
+    /** 起始标记在归一化 LF 文本中的偏移，供词法解析使用。 */
     readonly startKeywordOffset: number;
-    /** 结束标记在文档中的偏移 */
+    /** 结束标记在归一化 LF 文本中的偏移。 */
     readonly endKeywordOffset: number;
     /** 起始标记的区间（不含换行） */
     readonly startKeywordRange: Range;
@@ -40,9 +41,9 @@ interface CodeBlock {
     readonly endKeywordRange: Range;
     /** 代码体区间（位于起始标记行末与结束标记行首之间） */
     readonly bodyRange: Range;
-    /** 代码体绝对起始偏移 */
+    /** 代码体在归一化 LF 文本中的起始偏移。 */
     readonly bodyStartOffset: number;
-    /** 代码体绝对结束偏移 */
+    /** 代码体在归一化 LF 文本中的结束偏移。 */
     readonly bodyEndOffset: number;
     /** 代码体文本 */
     readonly bodyText: string;
@@ -78,7 +79,8 @@ const parseCodeBlocks = (document: TextDocument, languageId: string): CodeBlock[
     if (!isShaderLab(languageId))
         return [];
 
-    const text = normalizeNewlines(document.getText());
+    const source = normalizedDocument(document);
+    const text = source.getText();
     const tokens = tokenize(text).filter(t => t.kind !== 'eof');
     const blocks: CodeBlock[] = [];
 
@@ -119,21 +121,21 @@ const parseCodeBlocks = (document: TextDocument, languageId: string): CodeBlock[
             endKeyword: definition.endKeyword,
             language: definition.language,
             kind: definition.kind,
-            startLine: document.positionAt(startKeywordStart).line,
-            endLine: document.positionAt(endKeywordStart).line,
+            startLine: source.positionAt(startKeywordStart).line,
+            endLine: source.positionAt(endKeywordStart).line,
             startKeywordOffset: startKeywordStart,
             endKeywordOffset: endKeywordStart,
             startKeywordRange: {
-                start: document.positionAt(startKeywordStart),
-                end: document.positionAt(startKeywordEnd),
+                start: source.positionAt(startKeywordStart),
+                end: source.positionAt(startKeywordEnd),
             },
             endKeywordRange: {
-                start: document.positionAt(endKeywordStart),
-                end: document.positionAt(endKeywordEnd),
+                start: source.positionAt(endKeywordStart),
+                end: source.positionAt(endKeywordEnd),
             },
             bodyRange: {
-                start: document.positionAt(bodyStartOffset),
-                end: document.positionAt(bodyEndOffset),
+                start: source.positionAt(bodyStartOffset),
+                end: source.positionAt(bodyEndOffset),
             },
             bodyStartOffset,
             bodyEndOffset,
