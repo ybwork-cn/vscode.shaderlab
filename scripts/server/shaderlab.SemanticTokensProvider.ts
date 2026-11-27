@@ -1,329 +1,251 @@
-import { SemanticTokens, SemanticTokensBuilder, SemanticTokensLegend, SymbolKind } from 'vscode-languageserver';
+import { DocumentSymbol, SemanticTokens, SemanticTokensBuilder, SemanticTokensLegend, SymbolKind } from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { DocumentSymbol } from 'vscode-languageserver';
-import { parseCodeBlocks, CodeBlock } from './shared.CodeBlock.js';
+import {
+    HLSL_ALL_FUNCTIONS, HLSL_ALL_KEYWORDS, HLSL_ALL_SEMANTICS, HLSL_BUFFER_TYPES,
+    HLSL_MATRIX_TYPES, HLSL_RW_TEXTURE_TYPES, HLSL_SAMPLER_TYPES, HLSL_SCALAR_TYPES,
+    HLSL_TEXTURE_TYPES, HLSL_VECTOR_TYPES,
+} from '../hlsl.Builtins.js';
+import { parseCodeBlocks } from './shared.CodeBlock.js';
+import { normalizedDocument } from './shared.TextUtils.js';
+import { Token, tokenize } from './shared.Tokenizer.js';
 
-/**
- * 语义标记类型
- *
- * 说明：语法高亮采用混合模式
- * - TextMate 语法负责关键字、属性结构等静态高亮
- * - 语义标记负责函数/结构体/变量等声明类符号，以及代码段的语言归属
- *
- * 只声明实际会产出的类型：客户端按索引解析标记，
- * 声明了却不产出只会造成 legend 与实现不一致。
- */
 const tokenTypes = [
-    'type',        // 类型
-    'struct',      // 结构体
-    'variable',    // 变量
-    'property',    // 属性（结构体字段、ShaderLab 属性）
-    'method',      // 函数
-    'macro',       // 宏
-    'keyword',     // 关键字（代码段起止标记）
+    'type', 'struct', 'variable', 'property', 'method', 'macro', 'keyword',
+    'comment', 'string', 'number', 'operator', 'parameter', 'decorator', 'enumMember', 'function',
 ] as const;
+const tokenModifiers = ['declaration', 'defaultLibrary'] as const;
+const legend: SemanticTokensLegend = { tokenTypes: [...tokenTypes], tokenModifiers: [...tokenModifiers] };
 
-const tokenModifiers = [
-    'declaration', // 声明位置
-] as const;
+type TokenType = typeof tokenTypes[number];
+type Modifier = typeof tokenModifiers[number];
+type Style = { type: TokenType; modifier?: Modifier };
+type Highlight = Style & { start: number; end: number };
 
-const legend: SemanticTokensLegend = {
-    tokenTypes: [...tokenTypes],
-    tokenModifiers: [...tokenModifiers],
-};
-
-type TokenTypeName = typeof tokenTypes[number];
-type TokenModifierName = typeof tokenModifiers[number];
-
-type TokenEntry = {
-    startOffset: number;
-    endOffset: number;
-    tokenType: TokenTypeName;
-    modifiers?: TokenModifierName[];
-};
-
-/** 内建标量类型的基础名 */
-const builtinScalarBases = ['fixed', 'float', 'int', 'half', 'uint', 'bool', 'double'];
-
-/**
- * 构建内建标量/向量/矩阵类型集合
- * 覆盖 `float`、`float4`、`float4x4` 这类写法（与原正则语义一致）
- */
-const buildBuiltinScalarTypes = (): Set<string> => {
-    const result = new Set<string>();
-    const dimensions = ['', '1', '2', '3', '4'];
-    const matrixDimensions = ['1x1', '1x2', '1x3', '1x4',
-        '2x1', '2x2', '2x3', '2x4',
-        '3x1', '3x2', '3x3', '3x4',
-        '4x1', '4x2', '4x3', '4x4'];
-
-    for (const base of builtinScalarBases) {
-        result.add(base);
-        for (const dim of dimensions) {
-            if (dim !== '')
-                result.add(base + dim);
-        }
-        for (const matrix of matrixDimensions)
-            result.add(base + matrix);
-    }
-    return result;
-};
-
-const builtinScalarTypes = buildBuiltinScalarTypes();
-
-/** 内建采样器/纹理类型集合 */
-const builtinSamplerTypes = new Set<string>([
-    'sampler', 'sampler1D', 'sampler2D', 'sampler3D', 'samplerCUBE', 'sampler2DArray',
-    'sampler2D_float', 'samplerCUBE_float',
-    'Texture2D', 'Texture3D', 'TextureCube', 'Texture2DArray',
+const hlslTypes = new Set([
+    ...HLSL_SCALAR_TYPES, ...HLSL_VECTOR_TYPES, ...HLSL_MATRIX_TYPES, ...HLSL_SAMPLER_TYPES,
+    ...HLSL_TEXTURE_TYPES, ...HLSL_RW_TEXTURE_TYPES, ...HLSL_BUFFER_TYPES, 'void', 'vector', 'matrix',
+]);
+const hlslKeywords = new Set([...HLSL_ALL_KEYWORDS, 'cbuffer', 'tbuffer', 'packoffset', 'register', 'typedef']);
+const hlslFunctions = new Set(HLSL_ALL_FUNCTIONS.map(func => func.name));
+const hlslSemantics = new Set(HLSL_ALL_SEMANTICS.map(semantic => semantic.name.toLowerCase().replace(/\d+$/, '')));
+const shaderKeywords = new Set((
+    'Shader SubShader Pass Category Properties Name Tags Fallback CustomEditor CustomEditorForRenderPipeline '
+    + 'Cull ZWrite ZTest Offset Blend BlendOp ColorMask AlphaToMask AlphaToCoverage LOD Lighting Stencil Ref '
+    + 'ReadMask WriteMask Comp CompBack CompFront Fail FailBack FailFront ZFail ZFailBack ZFailFront '
+    + 'PassBack PassFront UsePass GrabPass Dependency Material Diffuse Ambient Shininess Specular Emission '
+    + 'Fog Mode Density SeparateSpecular SetTexture Combine ConstantColor Matrix AlphaTest ColorMaterial BindChannels Bind'
+).toLowerCase().split(' '));
+const shaderValues = new Set((
+    'Back Front On Off AmbientAndDiffuse Emission Less Greater LEqual GEqual Equal NotEqual Always Never '
+    + 'Keep Zero Replace IncrSat DecrSat Invert IncrWrap DecrWrap One SrcColor SrcAlpha DstColor DstAlpha '
+    + 'OneMinusSrcColor OneMinusSrcAlpha OneMinusDstColor OneMinusDstAlpha SrcAlphaSaturate Add Sub RevSub Min Max'
+).toLowerCase().split(' '));
+const propertyTypes = new Set('range float int integer color vector 1d 2d 2darray 3d 3darray cube cubearray any'.split(' '));
+const operators = new Set('= + - * / % ! ~ & | ^ ? < > ++ -- += -= *= /= %= &= |= ^= == != <= >= && || << >> <<= >>= ->'.split(' '));
+const declarationTypes = new Map<SymbolKind, TokenType>([
+    [SymbolKind.Struct, 'struct'], [SymbolKind.Field, 'property'], [SymbolKind.Variable, 'variable'],
+    [SymbolKind.Property, 'property'], [SymbolKind.Method, 'method'], [SymbolKind.Function, 'function'],
 ]);
 
-/**
- * 读取文本开头的标识符（字母/下划线开头，后接字母、数字、下划线）
- * 对应原来的首标识符正则，空字符串或首字符不合规时返回空串
- */
-const readLeadingIdentifier = (text: string): string => {
-    if (text.length === 0)
-        return '';
-    const first = text[0];
-    const isStart = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first === '_';
-    if (!isStart)
-        return '';
-
-    let end = 1;
-    while (end < text.length) {
-        const ch = text[end];
-        const isPart = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-            || (ch >= '0' && ch <= '9') || ch === '_';
-        if (!isPart)
-            break;
-        end++;
-    }
-    return text.slice(0, end);
+const propertyTypeToken = (tokens: readonly Token[], nameIndex: number): Token | undefined => {
+    const open = tokens[nameIndex + 1];
+    const displayName = tokens[nameIndex + 2];
+    const comma = tokens[nameIndex + 3];
+    const type = tokens[nameIndex + 4];
+    if (open?.text === '(' && displayName?.kind === 'string' && comma?.text === ','
+        && type && propertyTypes.has(type.text.toLowerCase()))
+        return type;
+    return undefined;
 };
 
-/**
- * 判断类型名是否属于 HLSL/CG 内建标量、向量或矩阵类型
- */
-const isBuiltinScalarType = (typeName: string): boolean => builtinScalarTypes.has(typeName);
-
-/**
- * 判断是否属于内建采样器/纹理类型
- */
-const isSamplerType = (typeName: string): boolean => builtinSamplerTypes.has(typeName);
-
-/**
- * 把文档符号树转换成语义标记
- * 采用混合高亮策略，只标注声明类符号
- */
-const collectSymbolTokens = (
-    document: TextDocument,
-    symbols: readonly DocumentSymbol[],
-    tokens: TokenEntry[]
+const collectPropertyAttributes = (
+    tokens: readonly Token[], index: number, end: number, styles: Map<number, Style>,
 ): void => {
-    for (const symbol of symbols) {
-        switch (symbol.kind) {
-            case SymbolKind.Struct:
-                // struct 关键字由 TextMate 负责，此处标注结构体名
-                tokens.push({
-                    startOffset: document.offsetAt(symbol.selectionRange.start),
-                    endOffset: document.offsetAt(symbol.selectionRange.end),
-                    tokenType: 'struct',
-                    modifiers: ['declaration'],
-                });
-                break;
+    let depth = 0;
+    for (; index < tokens.length && tokens[index].start < end; index++) {
+        const token = tokens[index];
+        if (token.text === '{')
+            depth++;
+        else if (token.text === '}')
+            depth--;
+        if (depth === 1 && token.text === '[' && tokens[index + 1]?.kind === 'identifier')
+            styles.set(tokens[index + 1].start, { type: 'decorator' });
+    }
+};
 
-            case SymbolKind.Method:
-            case SymbolKind.Function:
-                tokens.push({
-                    startOffset: document.offsetAt(symbol.selectionRange.start),
-                    endOffset: document.offsetAt(symbol.selectionRange.end),
-                    tokenType: 'method',
-                    modifiers: ['declaration'],
-                });
-                break;
+const findFunctionBodyStart = (tokens: readonly Token[], index: number, end: number): number => {
+    for (; index < tokens.length && tokens[index].start < end; index++) {
+        if (tokens[index].text === '{')
+            return tokens[index].start;
+    }
+    return -1;
+};
 
-            case SymbolKind.Field:
-                tokens.push({
-                    startOffset: document.offsetAt(symbol.selectionRange.start),
-                    endOffset: document.offsetAt(symbol.selectionRange.end),
-                    tokenType: 'property',
-                    modifiers: ['declaration'],
-                });
-                break;
-
-            case SymbolKind.Variable: {
-                tokens.push({
-                    startOffset: document.offsetAt(symbol.selectionRange.start),
-                    endOffset: document.offsetAt(symbol.selectionRange.end),
-                    tokenType: 'variable',
-                    modifiers: ['declaration'],
-                });
-                break;
+const collectDeclarations = (
+    source: TextDocument, tokens: readonly Token[], indexes: ReadonlyMap<number, number>, symbols: readonly DocumentSymbol[],
+): Map<number, Style> => {
+    const styles = new Map<number, Style>();
+    const visit = (nodes: readonly DocumentSymbol[], bodyStart = -1): void => {
+        for (const node of nodes) {
+            const start = source.offsetAt(node.selectionRange.start);
+            const index = indexes.get(start);
+            const type = declarationTypes.get(node.kind);
+            const end = source.offsetAt(node.range.end);
+            let childBodyStart = -1;
+            if (index !== undefined && node.kind === SymbolKind.Package && node.name === 'Properties')
+                collectPropertyAttributes(tokens, index, end, styles);
+            if (index !== undefined && type && tokens[index].text === node.name) {
+                const parameter = bodyStart >= 0 && start < bodyStart && node.kind === SymbolKind.Variable;
+                styles.set(start, { type: parameter ? 'parameter' : type, modifier: 'declaration' });
+                if (node.kind === SymbolKind.Method)
+                    childBodyStart = findFunctionBodyStart(tokens, index + 1, end);
+                if (node.kind === SymbolKind.Property) {
+                    const propertyType = propertyTypeToken(tokens, index);
+                    if (propertyType)
+                        styles.set(propertyType.start, { type: 'type' });
+                }
             }
-
-            case SymbolKind.Constant:
-                tokens.push({
-                    startOffset: document.offsetAt(symbol.selectionRange.start),
-                    endOffset: document.offsetAt(symbol.selectionRange.end),
-                    tokenType: 'macro',
-                    modifiers: ['declaration'],
-                });
-                break;
-
-            default:
-                break;
+            visit(node.children ?? [], childBodyStart);
         }
-
-        // 标注声明的类型（如 float4、struct 名）
-        if (symbol.kind === SymbolKind.Field || symbol.kind === SymbolKind.Variable || symbol.kind === SymbolKind.Method) {
-            const typeToken = tryFindTypeToken(document, symbol);
-            if (typeToken)
-                tokens.push(typeToken);
-        }
-
-        const children = symbol.children ?? [];
-        if (children.length > 0)
-            collectSymbolTokens(document, children, tokens);
-    }
-};
-
-/**
- * 在声明行内查找类型标识符，用于类型高亮
- */
-const tryFindTypeToken = (document: TextDocument, symbol: DocumentSymbol): TokenEntry | null => {
-    if (!symbol.detail)
-        return null;
-
-    const detail = symbol.detail.trim();
-    if (detail.length === 0)
-        return null;
-
-    // detail 可能是 "float4"、"Texture2D"、"cbuffer"、"（函数名）" 等形式
-    const typeName = readLeadingIdentifier(detail);
-    if (!typeName)
-        return null;
-
-    // 只处理内置类型与自定义结构体类型
-    const startOffset = document.offsetAt(symbol.range.start);
-    const rangeText = document.getText(symbol.range);
-    if (!rangeText)
-        return null;
-
-    const index = rangeText.indexOf(typeName);
-    if (index < 0)
-        return null;
-    // 避免把变量名本身当作类型
-    if (index >= rangeText.indexOf(symbol.name))
-        return null;
-
-    const typeStart = startOffset + index;
-
-    let tokenType: TokenTypeName;
-    if (isBuiltinScalarType(typeName))
-        tokenType = 'type';
-    else if (isSamplerType(typeName))
-        tokenType = 'type';
-    else if (typeName === 'struct')
-        return null;
-    else
-        tokenType = 'struct';
-
-    return {
-        startOffset: typeStart,
-        endOffset: typeStart + typeName.length,
-        tokenType,
     };
+    visit(symbols);
+    return styles;
+};
+const lexicalStyles = new Map<string, TokenType>([
+    ['comment', 'comment'], ['number', 'number'], ['string', 'string'],
+]);
+
+const classifyHlsl = (token: Token, previous?: Token, next?: Token): Style | undefined => {
+    const name = token.text;
+    if (previous?.text === '.')
+        return { type: next?.text === '(' ? 'method' : 'property' };
+    if (hlslTypes.has(name) || /^(?:fixed|float|half|int|uint|bool|double)[1-4]?(?:x[1-4])?$/.test(name))
+        return { type: 'type', modifier: 'defaultLibrary' };
+    if (hlslKeywords.has(name))
+        return { type: 'keyword' };
+    if (previous?.text === ':' && (/^sv_/i.test(name) || hlslSemantics.has(name.toLowerCase().replace(/\d+$/, ''))))
+        return { type: 'enumMember', modifier: 'defaultLibrary' };
+    if (next?.text === '(')
+        return hlslFunctions.has(name) ? { type: 'function', modifier: 'defaultLibrary' } : { type: 'method' };
+    return undefined;
 };
 
-/**
- * 为代码段生成语言归属标记
- * 起始标记与结束标记标注为 keyword，代码体内的语言标识用于告知客户端该段属于 hlsl 或 cg
- */
-const collectCodeBlockTokens = (
-    document: TextDocument,
-    blocks: readonly CodeBlock[],
-    tokens: TokenEntry[]
-): void => {
-    for (const block of blocks) {
-        tokens.push({
-            startOffset: document.offsetAt(block.startKeywordRange.start),
-            endOffset: document.offsetAt(block.startKeywordRange.end),
-            tokenType: 'keyword',
-            modifiers: ['declaration'],
-        });
-        tokens.push({
-            startOffset: document.offsetAt(block.endKeywordRange.start),
-            endOffset: document.offsetAt(block.endKeywordRange.end),
-            tokenType: 'keyword',
-        });
-    }
+const classifyShader = (token: Token): Style | undefined => {
+    const name = token.text.toLowerCase();
+    if (shaderKeywords.has(name))
+        return { type: 'keyword' };
+    if (shaderValues.has(name) || /^[rgba]{1,4}$/.test(name))
+        return { type: 'enumMember' };
+    return undefined;
 };
 
-/**
- * 文档符号查找（由 server 注入，避免循环依赖）
- */
-type SymbolProvider = (document: TextDocument) => readonly DocumentSymbol[];
+const classifyToken = (token: Token, shader: boolean, previous?: Token, next?: Token): Style | undefined => {
+    const type = lexicalStyles.get(token.kind);
+    if (type)
+        return { type };
+    if (token.kind === 'punct' && operators.has(token.text))
+        return { type: 'operator' };
+    if (token.kind === 'identifier')
+        return shader ? classifyShader(token) : classifyHlsl(token, previous, next);
+    return undefined;
+};
 
-/**
- * 生成语义标记
- */
-const buildSemanticTokens = (
-    document: TextDocument,
-    getSymbols: SymbolProvider
-): SemanticTokens => {
-    const tokens: TokenEntry[] = [];
-    const symbols = getSymbols(document);
-
-    collectSymbolTokens(document, symbols, tokens);
-
-    // shaderlab 文档额外标注代码段起止标记
-    const blocks = parseCodeBlocks(document, document.languageId);
-    collectCodeBlockTokens(document, blocks, tokens);
-
-    // 去重（同一区间只保留一个标记）
-    const seen = new Set<string>();
-    const unique = tokens
-        .filter(t => t.endOffset > t.startOffset)
-        .filter(t => {
-            const key = `${t.startOffset}:${t.endOffset}`;
-            if (seen.has(key))
-                return false;
-            seen.add(key);
-            return true;
-        })
-        .sort((a, b) => a.startOffset - b.startOffset || a.endOffset - b.endOffset);
-
-    const builder = new SemanticTokensBuilder();
-    for (const token of unique) {
-        const start = document.positionAt(token.startOffset);
-        const end = document.positionAt(token.endOffset);
-        // 语义标记不能跨行
-        if (start.line !== end.line)
+const highlightDirective = (token: Token, highlights: Highlight[], macroNames: Set<string>): void => {
+    const head = /^#[\t ]*([a-zA-Z_]\w*)/.exec(token.text);
+    if (!head)
+        return;
+    const end = token.start + head[0].length;
+    highlights.push({ start: token.start, end, type: 'keyword' });
+    const directive = head[1];
+    const operand = token.text.slice(head[0].length);
+    const path = directive === 'include' || directive === 'include_with_pragmas' ? /^[\t ]*(<[^>\n]*>)/.exec(operand) : null;
+    const consumed = path?.[0].length ?? 0;
+    if (path)
+        highlights.push({ start: end + consumed - path[1].length, end: end + consumed, type: 'string' });
+    // A second '#' in the operand is a macro operator. Keep offsets while exposing the rest of the line to the lexer.
+    const parts = tokenize(operand.slice(consumed), false);
+    const nameIndex = parts.findIndex(part => part.kind !== 'comment');
+    for (const [index, part] of parts.entries()) {
+        const start = end + consumed + part.start;
+        const partEnd = end + consumed + part.end;
+        if (index === nameIndex && part.kind === 'identifier' && directive === 'define') {
+            macroNames.add(part.text);
+            highlights.push({ start, end: partEnd, type: 'macro', modifier: 'declaration' });
             continue;
-        const length = end.character - start.character;
-        if (length <= 0)
-            continue;
-        const typeIndex = tokenTypes.indexOf(token.tokenType);
-        if (typeIndex < 0)
-            continue;
-        let modifiers = 0;
-        for (const modifier of token.modifiers ?? []) {
-            const index = tokenModifiers.indexOf(modifier);
-            if (index >= 0)
-                modifiers |= (1 << index);
         }
-        builder.push(start.line, start.character, length, typeIndex, modifiers);
+        const style = part.kind === 'identifier' && macroNames.has(part.text) ? { type: 'macro' as const }
+            : classifyToken(part, false, parts[index - 1], parts[index + 1]);
+        if (style)
+            highlights.push({ start, end: partEnd, ...style });
     }
+};
 
+const encodeHighlights = (source: TextDocument, highlights: readonly Highlight[]): SemanticTokens => {
+    const text = source.getText();
+    const builder = new SemanticTokensBuilder();
+    for (const { start, end, type, modifier } of highlights) {
+        const typeIndex = tokenTypes.indexOf(type);
+        const modifiers = modifier ? 1 << tokenModifiers.indexOf(modifier) : 0;
+        for (let offset = start; offset < end;) {
+            const newline = text.indexOf('\n', offset);
+            const lineEnd = newline === -1 ? end : Math.min(newline, end);
+            const position = source.positionAt(offset);
+            if (lineEnd > offset)
+                builder.push(position.line, position.character, lineEnd - offset, typeIndex, modifiers);
+            offset = lineEnd + 1;
+        }
+    }
     return builder.build();
 };
 
-export {
-    legend,
-    tokenTypes,
-    tokenModifiers,
-    buildSemanticTokens,
-    collectSymbolTokens,
-    collectCodeBlockTokens,
+const getTokenStyle = (
+    token: Token, previous: Token | undefined, next: Token | undefined, shader: boolean,
+    structs: ReadonlySet<string>, macros: ReadonlySet<string>,
+): Style | undefined => {
+    if (!shader && token.kind === 'identifier' && previous?.text !== '.') {
+        if (macros.has(token.text))
+            return { type: 'macro' };
+        if (structs.has(token.text))
+            return { type: 'struct' };
+    }
+    return classifyToken(token, shader, previous, next);
 };
+
+const buildSemanticTokens = (
+    document: TextDocument,
+    getSymbols: (document: TextDocument) => readonly DocumentSymbol[],
+): SemanticTokens => {
+    const source = normalizedDocument(document);
+    const tokens = tokenize(source.getText());
+    const code = tokens.filter(token => token.kind !== 'comment' && token.kind !== 'preprocessor');
+    const indexes = new Map(code.map((token, index) => [token.start, index]));
+    const declarations = collectDeclarations(source, code, indexes, getSymbols(document));
+    const blocks = parseCodeBlocks(source, document.languageId, true);
+    const markers = new Set(blocks.flatMap(block => [
+        block.startKeywordOffset,
+        ...(block.endKeywordRange.start.character < block.endKeywordRange.end.character ? [block.endKeywordOffset] : []),
+    ]));
+    const highlights: Highlight[] = [];
+    const macroNames = new Set<string>();
+    const structs = new Set(code.filter((token, index) => declarations.get(token.start)?.type === 'struct'
+        && code[index - 1]?.text === 'struct').map(token => token.text));
+    let blockIndex = 0;
+    for (const token of tokens) {
+        while (blockIndex < blocks.length && token.start >= blocks[blockIndex].bodyEndOffset)
+            blockIndex++;
+        const block = blocks[blockIndex];
+        const shader = document.languageId === 'shaderlab' && (!block || token.start < block.bodyStartOffset);
+        if (token.kind === 'preprocessor') {
+            highlightDirective(token, highlights, macroNames);
+            continue;
+        }
+        const index = indexes.get(token.start) ?? -1;
+        const style = markers.has(token.start) ? { type: 'keyword' as const }
+            : declarations.get(token.start) ?? getTokenStyle(token, code[index - 1], code[index + 1], shader, structs, macroNames);
+        if (style)
+            highlights.push({ start: token.start, end: token.end, ...style });
+    }
+    return encodeHighlights(source, highlights);
+};
+
+export { legend, tokenTypes, tokenModifiers, buildSemanticTokens };

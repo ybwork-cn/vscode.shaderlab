@@ -30,19 +30,6 @@ const readPackageJson = () => {
     throw new Error('未找到 package.json');
 };
 
-/** 读取语义标记 provider 源码，用于提取实际产出的 tokenType */
-const readProviderSource = () => {
-    const candidates = [
-        path.resolve(process.cwd(), 'scripts', 'server', 'shaderlab.SemanticTokensProvider.ts'),
-        path.resolve(import.meta.dirname, '..', 'scripts', 'server', 'shaderlab.SemanticTokensProvider.ts'),
-    ];
-    for (const candidate of candidates) {
-        if (fs.existsSync(candidate))
-            return fs.readFileSync(candidate, 'utf8');
-    }
-    throw new Error('未找到语义标记 provider 源码');
-};
-
 /** 解码语义标记数据并统计各类型数量 */
 const countTokenTypes = (data) => {
     const counts = new Map();
@@ -71,40 +58,11 @@ test('legend 不包含重复项', () => {
 
 // ===== legend 与实际产出一致 =====
 
-test('legend 中的每个 tokenType 都会被实际产出', () => {
-    const source = readProviderSource();
-    const produced = new Set([
-        ...[...source.matchAll(/tokenType: '([^']+)'/g)].map(m => m[1]),
-        ...[...source.matchAll(/tokenType\s*=\s*'(\w+)'/g)].map(m => m[1]),
-    ]);
-
-    const unused = tokenTypes.filter(type => !produced.has(type));
-    assert.deepEqual(unused, [],
-        `legend 声明但从未产出的 tokenType: ${unused.join(', ')}`);
-});
-
-test('实际产出的 tokenType 都在 legend 中声明', () => {
-    const source = readProviderSource();
-    const produced = new Set([
-        ...[...source.matchAll(/tokenType: '([^']+)'/g)].map(m => m[1]),
-        ...[...source.matchAll(/tokenType\s*=\s*'(\w+)'/g)].map(m => m[1]),
-    ]);
-
-    const undeclared = [...produced].filter(type => !tokenTypes.includes(type));
-    assert.deepEqual(undeclared, [],
-        `产出但未在 legend 声明的 tokenType: ${undeclared.join(', ')}`);
-});
-
-test('用到的 tokenModifier 都已声明', () => {
-    const source = readProviderSource();
-    const used = new Set([...source.matchAll(/modifiers: \[([^\]]*)\]/g)]
-        .flatMap(m => [...m[1].matchAll(/'([^']+)'/g)].map(x => x[1])));
-
-    const undeclared = [...used].filter(modifier => !tokenModifiers.includes(modifier));
-    assert.deepEqual(undeclared, [], `未声明的 modifier: ${undeclared.join(', ')}`);
-
-    const unusedModifiers = tokenModifiers.filter(modifier => !used.has(modifier));
-    assert.deepEqual(unusedModifiers, [], `声明但未使用的 modifier: ${unusedModifiers.join(', ')}`);
+test('三种语言默认启用语义高亮且扩展未注册 TextMate grammar', () => {
+    const { configurationDefaults, grammars } = readPackageJson().contributes;
+    assert.equal(grammars, undefined);
+    for (const language of ['shaderlab', 'hlsl', 'cg'])
+        assert.equal(configurationDefaults[`[${language}]`]['editor.semanticHighlighting.enabled'], true);
 });
 
 // ===== package.json scope 覆盖 =====

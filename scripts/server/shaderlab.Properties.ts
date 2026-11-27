@@ -117,6 +117,7 @@ const parseProperties = (
             createRangeFromOffsets(context, token.start, token.end)
         );
         parentSymbol.children.push(node);
+        index = closeIndex;
     }
 };
 

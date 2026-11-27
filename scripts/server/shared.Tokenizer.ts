@@ -67,7 +67,7 @@ const isIdentifierPart = (ch: string): boolean =>
  */
 // 主循环按字符种类分派，分支多但每个分支都很简单，拆分反而降低可读性
 // eslint-disable-next-line complexity
-const tokenize = (text: string): Token[] => {
+const tokenize = (text: string, wholeDirectives = true): Token[] => {
     const tokens: Token[] = [];
     let index = 0;
     let spaceBefore = false;
@@ -125,7 +125,7 @@ const tokenize = (text: string): Token[] => {
         }
 
         // 把反斜杠续行保留在同一 token 内，格式化不会拆开宏体。
-        if (ch === '#') {
+        if (wholeDirectives && ch === '#') {
             const start = index;
             while (index < text.length) {
                 if (text[index] === '\n' && text[index - 1] !== '\\')

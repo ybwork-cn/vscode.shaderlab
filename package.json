@@ -75,100 +75,70 @@
                 ]
             }
         ],
-        "grammars": [
-            {
-                "language": "shaderlab",
-                "scopeName": "source.shaderlab",
-                "path": "./syntaxes/shaderlab.tmLanguage.json"
-            },
-            {
-                "language": "hlsl",
-                "scopeName": "source.hlsl",
-                "path": "./syntaxes/hlsl.tmLanguage.json"
-            },
-            {
-                "language": "cg",
-                "scopeName": "source.cg",
-                "path": "./syntaxes/cg.tmLanguage.json"
-            }
-        ],
+        "configurationDefaults": {
+            "[shaderlab]": { "editor.semanticHighlighting.enabled": true },
+            "[hlsl]": { "editor.semanticHighlighting.enabled": true },
+            "[cg]": { "editor.semanticHighlighting.enabled": true }
+        },
         "semanticTokenScopes": [
             {
                 "language": "shaderlab",
                 "scopes": {
-                    "type": [
-                        "storage.type.shaderlab"
-                    ],
-                    "struct": [
-                        "entity.name.type.struct.shaderlab"
-                    ],
-                    "property": [
-                        "variable.other.property.shaderlab"
-                    ],
-                    "variable": [
-                        "variable.other.shaderlab"
-                    ],
-                    "method": [
-                        "entity.name.function.shaderlab"
-                    ],
-                    "macro": [
-                        "entity.name.function.preprocessor.shaderlab"
-                    ],
-                    "keyword": [
-                        "keyword.other.shaderlab"
-                    ]
+                    "type": ["storage.type.shaderlab"],
+                    "struct": ["entity.name.type.struct.shaderlab"],
+                    "property": ["variable.other.property.shaderlab"],
+                    "variable": ["variable.other.shaderlab"],
+                    "method": ["entity.name.function.shaderlab"],
+                    "macro": ["entity.name.function.preprocessor.shaderlab"],
+                    "keyword": ["keyword.other.shaderlab"],
+                    "comment": ["comment.shaderlab"],
+                    "string": ["string.quoted.double.shaderlab"],
+                    "number": ["constant.numeric.shaderlab"],
+                    "operator": ["keyword.operator.shaderlab"],
+                    "parameter": ["variable.parameter.shaderlab"],
+                    "decorator": ["support.type.attributename.shaderlab"],
+                    "enumMember": ["constant.language.shaderlab"],
+                    "function": ["support.function.shaderlab"]
                 }
             },
             {
                 "language": "hlsl",
                 "scopes": {
-                    "type": [
-                        "storage.type.hlsl"
-                    ],
-                    "struct": [
-                        "entity.name.type.struct.hlsl"
-                    ],
-                    "property": [
-                        "variable.other.property.hlsl"
-                    ],
-                    "variable": [
-                        "variable.other.hlsl"
-                    ],
-                    "method": [
-                        "entity.name.function.hlsl"
-                    ],
-                    "macro": [
-                        "entity.name.function.preprocessor.hlsl"
-                    ],
-                    "keyword": [
-                        "keyword.other.hlsl"
-                    ]
+                    "type": ["storage.type.hlsl"],
+                    "struct": ["entity.name.type.struct.hlsl"],
+                    "property": ["variable.other.property.hlsl"],
+                    "variable": ["variable.other.hlsl"],
+                    "method": ["entity.name.function.hlsl"],
+                    "macro": ["entity.name.function.preprocessor.hlsl"],
+                    "keyword": ["keyword.other.hlsl"],
+                    "comment": ["comment.hlsl"],
+                    "string": ["string.quoted.double.hlsl"],
+                    "number": ["constant.numeric.hlsl"],
+                    "operator": ["keyword.operator.hlsl"],
+                    "parameter": ["variable.parameter.hlsl"],
+                    "decorator": ["entity.name.function.decorator.hlsl"],
+                    "enumMember": ["constant.language.hlsl"],
+                    "function": ["support.function.hlsl"]
                 }
             },
             {
                 "language": "cg",
                 "scopes": {
-                    "type": [
-                        "storage.type.cg"
-                    ],
-                    "struct": [
-                        "entity.name.type.struct.cg"
-                    ],
-                    "property": [
-                        "variable.other.property.cg"
-                    ],
-                    "variable": [
-                        "variable.other.cg"
-                    ],
-                    "method": [
-                        "entity.name.function.cg"
-                    ],
-                    "macro": [
-                        "entity.name.function.preprocessor.cg"
-                    ],
-                    "keyword": [
-                        "keyword.other.cg"
-                    ]
+                    "type": ["storage.type.cg"],
+                    "struct": ["entity.name.type.struct.cg"],
+                    "property": ["variable.other.property.cg"],
+                    "variable": ["variable.other.cg"],
+                    "method": ["entity.name.function.cg"],
+                    "macro": ["entity.name.function.preprocessor.cg"],
+                    "keyword": ["keyword.other.cg"],
+                    "comment": ["comment.cg"],
+                    "string": ["string.quoted.double.cg"],
+                    "number": ["constant.numeric.cg"],
+                    "operator": ["keyword.operator.cg"],
+                    "parameter": ["variable.parameter.cg"],
+                    "decorator": ["entity.name.function.decorator.cg"],
+                    "enumMember": ["constant.language.cg"],
+                    "function": ["support.function.cg"]
                 }
             }
         ],

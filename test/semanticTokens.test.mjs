@@ -162,3 +162,76 @@ test('CRLF：嵌入代码段的两个标记均生成正确的语义标记', () =
     assert.ok(tokens.some(t => t.type === 'keyword' && t.line === 3 && t.char === 4 && t.length === 11));
     assert.ok(tokens.some(t => t.type === 'keyword' && t.line === 5 && t.char === 4 && t.length === 7));
 });
+
+const highlightedText = (language, lines, newline = '\n') => {
+    const document = TextDocument.create(`file:///test.${language}`, language, 1, lines.join(newline));
+    const provideSymbols = language === 'shaderlab' ? buildDocumentSymbols : buildHlslDocumentSymbols;
+    const tokens = decodeTokens(buildSemanticTokens(document, d => provideSymbols(d, noCancel)).data);
+    let previous;
+    return tokens.map(token => {
+        assert.ok(token.char + token.length <= lines[token.line].length, '标记不得跨行');
+        if (previous?.line === token.line)
+            assert.ok(previous.char + previous.length <= token.char, '标记不得重叠');
+        previous = token;
+        return { ...token, text: lines[token.line].slice(token.char, token.char + token.length) };
+    });
+};
+
+for (const [label, texture] of [
+    ['同行', ['_MainTex("Diffuse", 2D) = "white" {}']],
+    ['跨行', ['_MainTex("Diffuse", 2D) = "white"', '{', '}']],
+]) {
+    test(`ShaderLab：${label}纹理选项后继续按属性声明着色`, () => {
+        const tokens = highlightedText('shaderlab', [
+            'Shader "示例" {', 'Properties {', '[NoScaleOffset]', ...texture,
+            '_Color("Tint", Color) = (1,1,1,1)', '_Float("Amount", Float) = 0.5',
+            '_Range("Blend", Range(0, 1)) = 0', '}', 'SubShader { Cull Back }', '}',
+        ], '\r\n');
+        for (const [type, expected] of [
+            ['type', ['2D', 'Color', 'Float', 'Range']],
+            ['property', ['_MainTex', '_Color', '_Float', '_Range']],
+            ['decorator', ['NoScaleOffset']], ['enumMember', ['Back']],
+        ])
+            assert.deepEqual(tokens.filter(token => token.type === type).map(token => token.text), expected);
+    });
+}
+
+const codeLines = [
+    '#include <shader.hlsl>', '#define SCALE 2.0', '/* 中文😀 {', 'return } */',
+    'struct Input { float4 pos : SV_POSITION; };',
+    'float4 Run(Input input) : SV_Target {',
+    '    return saturate(input.pos * SCALE);', '}',
+];
+
+test('独立 HLSL、CG 与两个嵌入段生成一致的代码标记', () => {
+    const signature = tokens => tokens.map(({ text, type, modifiers }) => [text, type, modifiers]);
+    const standalone = signature(highlightedText('hlsl', codeLines, '\r\n'));
+    assert.deepEqual(signature(highlightedText('cg', codeLines)), standalone);
+    for (const [start, end] of [['HLSLPROGRAM', 'ENDHLSL'], ['CGPROGRAM', 'ENDCG']]) {
+        const wrapped = highlightedText('shaderlab', ['Shader "x" {', start, ...codeLines, end, '}']);
+        assert.deepEqual(signature(wrapped.filter(token => token.line >= 2 && token.line < 2 + codeLines.length)), standalone);
+    }
+    for (const [text, type, modifiers] of [
+        ['#include', 'keyword', 0], ['<shader.hlsl>', 'string', 0], ['SCALE', 'macro', 1], ['SCALE', 'macro', 0],
+        ['2.0', 'number', 0], ['/* 中文😀 {', 'comment', 0], ['return } */', 'comment', 0],
+        ['Input', 'struct', 1], ['Input', 'struct', 0], ['input', 'parameter', 1],
+        ['Run', 'method', 1], ['SV_POSITION', 'enumMember', 2], ['return', 'keyword', 0],
+        ['float4', 'type', 2], ['saturate', 'function', 2], ['pos', 'property', 0], ['*', 'operator', 0],
+    ])
+        assert.ok(standalone.some(entry => entry[0] === text && entry[1] === type && entry[2] === modifiers), `${text}: ${type}`);
+});
+
+test('未闭合的嵌入段继续生成基础高亮', () => {
+    const tokens = highlightedText('shaderlab', ['Shader "x" {', 'CGPROGRAM', 'float4 f(', '/* end']);
+    assert.ok(tokens.some(token => token.text === 'CGPROGRAM' && token.type === 'keyword'));
+    assert.ok(tokens.some(token => token.text === 'float4' && token.type === 'type'));
+    assert.ok(tokens.some(token => token.text === '/* end' && token.type === 'comment'));
+});
+
+test('CG 的 fixed 系列类型在独立文件和嵌入段均正确着色', () => {
+    const lines = ['fixed4 F(fixed2 uv) { return fixed4(uv, 0, 1); }'];
+    const types = tokens => tokens.filter(token => token.type === 'type').map(token => token.text);
+    assert.deepEqual(types(highlightedText('cg', lines)), ['fixed4', 'fixed2', 'fixed4']);
+    assert.deepEqual(types(highlightedText('shaderlab', ['Shader "x" {', 'CGPROGRAM', ...lines, 'ENDCG', '}'])),
+        ['fixed4', 'fixed2', 'fixed4']);
+});
