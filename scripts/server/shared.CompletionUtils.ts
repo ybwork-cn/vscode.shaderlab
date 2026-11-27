@@ -1,7 +1,7 @@
 import { Position } from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { Token, tokenize, normalizeNewlines } from './shared.Tokenizer.js';
-import { isWordChar } from './shared.TextUtils.js';
+import { isWordChar, normalizedDocument } from './shared.TextUtils.js';
 
 /**
  * 补全辅助：成员访问识别与变量类型推断
@@ -101,47 +101,58 @@ const isDeclarationAt = (tokens: readonly Token[], nameIndex: number): boolean =
 
     return true;
 };
+const closingDelimiters: Readonly<Record<string, string>> = { ')': '(', ']': '[', '}': '{' };
 
-/**
- * 从变量名下标向前回溯，找出该声明的类型名
- * 处理两种情况：
- * 1. 直接声明：`float4 v` → v 前一个 token 即类型
- * 2. 多变量声明：`float4 a, b` → 向前越过多条 `名称 ,` 直到类型名
- * @returns 类型名，无法确定时返回 null
- */
-const resolveDeclaredType = (tokens: readonly Token[], nameIndex: number): string | null => {
-    let cursor = nameIndex - 1;
-
-    // 跳过多变量声明中前面的 `名称 ,` 片段：向前看 `,` 前是否为名称
-    while (cursor >= 1) {
-        const token = tokens[cursor];
-        if (token.text !== ',')
+/** 找到同一声明列表里的前一个声明项，跳过初始化表达式中的逗号。 */
+const findPreviousDeclarator = (tokens: readonly Token[], commaIndex: number): number => {
+    const nested: string[] = [];
+    let candidate = commaIndex - 1;
+    for (let index = candidate; index >= 0; index--) {
+        const text = tokens[index].text;
+        if (closingDelimiters[text]) {
+            nested.push(closingDelimiters[text]);
+            continue;
+        }
+        if (nested.length > 0) {
+            if (text === nested[nested.length - 1])
+                nested.pop();
+            continue;
+        }
+        if (text === '=') {
+            candidate = index - 1;
+            continue;
+        }
+        if (text === ',' || text === ';' || text === '(' || text === '{')
             break;
-        // `,` 之前应是前一个变量名
-        const previousName = tokens[cursor - 1];
-        if (!previousName || previousName.kind !== 'identifier')
-            break;
-        cursor -= 2;
     }
-
-    const typeToken = tokens[cursor];
-    if (!typeToken || typeToken.kind !== 'identifier')
-        return null;
-
-    // 修饰符（in/out/...）时，真正的类型名还要往左一个
-    if (declarationModifiers.has(typeToken.text)) {
-        const beforeModifier = tokens[cursor - 1];
-        if (beforeModifier && beforeModifier.kind === 'identifier')
-            return beforeModifier.text;
-        return null;
-    }
-
-    return typeToken.text;
+    return candidate;
 };
 
-type VariableScope = { boundary: '{' | '(' | null; type: string | null; functionParams?: boolean };
+const nonTypeKeywords = new Set(['return', 'case', 'else', 'discard', 'break', 'continue']);
 
-/** 参数只传入对应函数体，函数原型以及普通表达式中的括号不会泄漏声明。 */
+/** 从声明项回溯类型，包含带初始化表达式的多声明项。 */
+const resolveDeclaredType = (tokens: readonly Token[], nameIndex: number): string | null => {
+    while (tokens[nameIndex - 1]?.text === ',') {
+        nameIndex = findPreviousDeclarator(tokens, nameIndex - 1);
+        if (nameIndex < 1 || !isDeclarationAt(tokens, nameIndex))
+            return null;
+    }
+
+    const typeToken = tokens[nameIndex - 1];
+    if (typeToken?.kind !== 'identifier' || nonTypeKeywords.has(typeToken.text))
+        return null;
+
+    return declarationModifiers.has(typeToken.text) ? null : typeToken.text;
+};
+
+type ScopedDeclaration = { type: string; token: Token };
+type VariableScope = {
+    boundary: '{' | '(' | null;
+    declaration: ScopedDeclaration | null;
+    bodyKind?: 'function' | 'for';
+};
+
+/** 参数和循环初始化变量只传入其对应语句体。 */
 const findFunctionBody = (tokens: readonly Token[], close: number): number => {
     const next = close + 1;
     if (tokens[next]?.text === ':')
@@ -150,36 +161,38 @@ const findFunctionBody = (tokens: readonly Token[], close: number): number => {
 };
 
 /** 只使用光标位置仍然可见的声明，保留外层声明和最近的遮蔽关系。 */
-const findVariableType = (document: TextDocument, variableName: string, position: Position): string | null => {
+const findVariableDeclaration = (document: TextDocument, variableName: string, position: Position): ScopedDeclaration | null => {
     const textBefore = document.getText({ start: { line: 0, character: 0 }, end: position });
     const tokens = tokenize(normalizeNewlines(textBefore)).filter(t => t.kind !== 'eof' && t.kind !== 'comment');
-    const scopes: VariableScope[] = [{ boundary: null, type: null }];
-    const parameterTypes = new Map<number, string>();
+    const scopes: VariableScope[] = [{ boundary: null, declaration: null }];
+    const bodyDeclarations = new Map<number, ScopedDeclaration>();
 
     for (const [index, current] of tokens.entries()) {
         const scope = scopes[scopes.length - 1];
         if (current.kind === 'punct') {
-            updateVariableScopes(tokens, scopes, parameterTypes, index);
+            updateVariableScopes(tokens, scopes, bodyDeclarations, index);
             continue;
         }
-        if (current.text === variableName && isDeclarationAt(tokens, index))
-            scope.type = resolveDeclaredType(tokens, index) ?? scope.type;
+        if (current.text === variableName && isDeclarationAt(tokens, index)) {
+            const type = resolveDeclaredType(tokens, index);
+            if (type)
+                scope.declaration = { type, token: current };
+        }
     }
 
-    return scopes.reverse().find(scope => scope.type !== null)?.type ?? null;
+    return scopes.reverse().find(scope => scope.declaration !== null)?.declaration ?? null;
 };
 
 const updateVariableScopes = (
-    tokens: readonly Token[], scopes: VariableScope[], parameterTypes: Map<number, string>, index: number
+    tokens: readonly Token[], scopes: VariableScope[], bodyDeclarations: Map<number, ScopedDeclaration>, index: number
 ): void => {
     const scope = scopes[scopes.length - 1];
     switch (tokens[index].text) {
         case '{':
-            scopes.push({ boundary: '{', type: parameterTypes.get(index) ?? null });
+            scopes.push({ boundary: '{', declaration: bodyDeclarations.get(index) ?? null });
             return;
         case '(':
-            scopes.push({ boundary: '(', type: null, functionParams:
-                tokens[index - 1]?.kind === 'identifier' && tokens[index - 2]?.kind === 'identifier' });
+            scopes.push({ boundary: '(', declaration: null, bodyKind: getBodyKind(tokens, index) });
             return;
         case '}':
             if (scope.boundary === '{')
@@ -189,13 +202,31 @@ const updateVariableScopes = (
             if (scope.boundary !== '(')
                 return;
             scopes.pop();
-            if (scope.functionParams && scope.type !== null) {
+            if (scope.bodyKind && scope.declaration) {
                 const body = findFunctionBody(tokens, index);
                 if (body >= 0)
-                    parameterTypes.set(body, scope.type);
+                    bodyDeclarations.set(body, scope.declaration);
             }
         }
     }
+};
+
+const getBodyKind = (tokens: readonly Token[], index: number): VariableScope['bodyKind'] => {
+    const before = tokens[index - 1];
+    if (before?.text === 'for')
+        return 'for';
+    if (before?.kind === 'identifier' && tokens[index - 2]?.kind === 'identifier')
+        return 'function';
+    return undefined;
+};
+
+const findVariableType = (document: TextDocument, variableName: string, position: Position): string | null =>
+    findVariableDeclaration(document, variableName, position)?.type ?? null;
+
+/** 把作用域查找结果映射为符号表可比较的声明位置。 */
+const findVariableDeclarationPosition = (document: TextDocument, name: string, position: Position): Position | null => {
+    const declaration = findVariableDeclaration(document, name, position);
+    return declaration ? normalizedDocument(document).positionAt(declaration.token.start) : null;
 };
 
 /**
@@ -229,6 +260,7 @@ const isInsideComment = (document: TextDocument, position: Position): boolean =>
 export {
     readMemberAccessVariable,
     findVariableType,
+    findVariableDeclarationPosition,
     isDeclarationAt,
     readVectorComponentCount,
     isInsideComment,

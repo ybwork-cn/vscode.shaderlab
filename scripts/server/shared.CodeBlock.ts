@@ -69,15 +69,24 @@ const codeBlockDefinitions: readonly {
  */
 const isShaderLab = (languageId: string): boolean => languageId === 'shaderlab';
 
-const findEndToken = (tokens: readonly Token[], from: number, keyword: string): Token | undefined => {
+const startKeywords = new Set(codeBlockDefinitions.map(definition => definition.startKeyword));
+
+const findBlockBoundary = (tokens: readonly Token[], from: number, keyword: string): Token | undefined => {
     for (let index = from; index < tokens.length; index++) {
         const token = tokens[index];
-        if (token.kind === 'identifier' && token.text === keyword)
+        if (token.kind !== 'identifier')
+            continue;
+        if (token.text === keyword)
+            return token;
+
+        // 新段的独立起始标记截断未闭合段，避免借用下一个 Pass 的结束标记。
+        const next = tokens[index + 1];
+        if (token.newlineBefore && startKeywords.has(token.text) &&
+            (!next || next.newlineBefore || next.kind === 'comment'))
             return token;
     }
     return undefined;
 };
-
 /**
  * 解析文档中所有嵌入代码段
  *
@@ -102,18 +111,18 @@ const parseCodeBlocks = (document: TextDocument, languageId: string, allowOpen =
         if (!definition)
             continue;
 
-        const endToken = findEndToken(tokens, index + 1, definition.endKeyword);
-        if (!endToken && !allowOpen)
+        const boundary = findBlockBoundary(tokens, index + 1, definition.endKeyword);
+        const closed = boundary?.text === definition.endKeyword;
+        if (!closed && !allowOpen)
             continue;
 
         const startKeywordStart = token.start;
         const startKeywordEnd = token.end;
-        const endKeywordStart = endToken?.start ?? text.length;
-        const endKeywordEnd = endToken?.end ?? text.length;
+        const endKeywordStart = boundary?.start ?? text.length;
+        const endKeywordEnd = closed && boundary ? boundary.end : endKeywordStart;
 
         const startLineEnd = text.indexOf('\n', startKeywordStart);
-        const endLineStart = endToken ? text.lastIndexOf('\n', endKeywordStart - 1) + 1 : text.length;
-
+        const endLineStart = boundary ? text.lastIndexOf('\n', endKeywordStart - 1) + 1 : text.length;
         // 代码体：起始标记所在行末尾的换行之后，到结束标记所在行开头之前
         const bodyStartOffset = startLineEnd === -1 ? text.length : startLineEnd + 1;
         const bodyEndOffset = endLineStart;

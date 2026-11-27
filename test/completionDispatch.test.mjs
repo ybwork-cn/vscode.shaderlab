@@ -271,3 +271,17 @@ test('两种语言都在行注释和块注释中抑制补全，离开注释后�
         assert.ok(items.some(item => item.label === 'float'));
     }
 });
+
+test('向量补全在 for 循环体内采用初始化声明，循环结束后恢复外层类型', () => {
+    const text = ['float2 v;', 'void F() {', 'for (float4 v = 0; v.x < 1; v.x++) {',
+        '    v. /* inside */', '}', 'v. /* outside */', '}'].join('\n');
+    for (const [line, expected] of [['inside', true], ['outside', false]]) {
+        const { items } = completeAfter(text, line, 'v.', 'hlsl');
+        assert.equal(items.some(item => item.label === 'w'), expected);
+    }
+});
+
+test('带初始化表达式的多变量声明可遮蔽外层向量', () => {
+    const text = ['float2 v;', 'void F() {', 'float a = max(1, 2), b = 3, v = 4;', 'v.', '}'].join('\n');
+    assert.equal(completeAfter(text, 'v.', 'v.', 'hlsl').items, null);
+});

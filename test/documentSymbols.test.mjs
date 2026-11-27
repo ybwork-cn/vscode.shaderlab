@@ -261,3 +261,14 @@ test('CRLF：代码段标记、代码体和段内符号使用正确的行列', (
     assert.ok(symbol);
     assert.equal(doc.getText(symbol.selectionRange), 'GlobalValue');
 });
+
+test('缺失 ENDHLSL 时后续 Pass 仍独立解析', () => {
+    const lines = ['Shader "x" {', 'SubShader {', 'Pass {', 'HLSLPROGRAM', 'float first;', '}',
+        'Pass {', 'HLSLPROGRAM', 'float second;', 'ENDHLSL', '}', '}', '}'];
+    const doc = TextDocument.create('file:///adjacent.shader', 'shaderlab', 1, lines.join('\n'));
+    assert.deepEqual(parseCodeBlocks(doc, 'shaderlab').map(block => block.startLine), [7]);
+    const blocks = parseCodeBlocks(doc, 'shaderlab', true);
+    assert.deepEqual(blocks.map(block => block.startLine), [3, 7]);
+    assert.ok(!blocks[0].bodyText.includes('second'));
+    assert.match(blocks[1].bodyText, /float second;/);
+});

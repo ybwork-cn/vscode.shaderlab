@@ -23,6 +23,7 @@ import { findCodeBlockAt, parseCodeBlocks } from './shared.CodeBlock.js';
 import {
     readMemberAccessVariable,
     findVariableType,
+    findVariableDeclarationPosition,
     isInsideComment,
 } from './shared.CompletionUtils.js';
 import { getBuiltinFunctionHover } from '../hlsl.Builtins.js';
@@ -285,7 +286,7 @@ const provideHover = (
 
     // 3. 同文件内由内向外查找（局部变量、函数参数、结构体字段等）
     // findSymbolRecursion 只查询导出符号，查不到函数体内的局部声明
-    const localSymbol = findSymbolInStack(document.uri, word, cached.getSymbolStack(position));
+    const localSymbol = findSymbolInStack(document, word, position, cached.getSymbolStack(position));
     if (localSymbol)
         return buildSymbolHover(context, document, localSymbol);
 
@@ -302,17 +303,29 @@ const provideHover = (
  * @returns 命中的符号与其所在 URI
  */
 const findSymbolInStack = (
-    uri: string,
+    document: TextDocument,
     word: string,
+    position: Position,
     symbolStack: readonly DocumentSymbol[]
 ): SymbolLocation | null => {
+    const uri = document.uri;
     for (let index = symbolStack.length - 1; index >= 0; index--) {
         const symbol = symbolStack[index];
         const children = symbol.children ?? [];
-
-        const target = children.find(child => child.name === word);
-        if (target)
-            return { uri, symbol: target };
+        const candidates = children.filter(child => child.name === word);
+        const isFunction = symbol.kind === SymbolKind.Function || symbol.kind === SymbolKind.Method;
+        if (isFunction && candidates.length > 0) {
+            // 文档符号将函数内声明平铺，按实际可见的声明位置筛选。
+            const wordEnd = textUtils.wordRangeAt(document, position)?.end ?? position;
+            const declaration = findVariableDeclarationPosition(document, word, wordEnd);
+            const target = candidates.find(child => child.selectionRange.start.line === declaration?.line &&
+                child.selectionRange.start.character === declaration.character);
+            if (target)
+                return { uri, symbol: target };
+            continue;
+        }
+        if (candidates.length > 0)
+            return { uri, symbol: candidates[0] };
 
         // 代码段内的声明（如 CGINCLUDE 组）也需要查看
         for (const group of children) {
@@ -345,7 +358,7 @@ const provideDefinition = (
     const cached = cache.getCachedDocument(document);
 
     // 优先解析当前作用域，避免同名全局符号遮盖局部定义。
-    const local = findSymbolInStack(document.uri, word, cached.getSymbolStack(position));
+    const local = findSymbolInStack(document, word, position, cached.getSymbolStack(position));
     if (local) {
         results.push({ uri: local.uri, range: local.symbol.selectionRange });
     }

@@ -298,3 +298,17 @@ test('定义跳转限定在当前 Pass，同时可以访问外层共享代码段
     assert.deepEqual(definitionLines('SharedValue'), [2]);
     assert.deepEqual(definitionLines('OtherPassOnly'), []);
 });
+
+test('定义和悬浮只命中当前块可见的同名变量', () => {
+    const text = ['float2 v;', 'float F() {', '{', 'float4 v;', 'float a = v.x;', '}',
+        'return v.x;', '}'].join('\n');
+    const uri = 'file:///scope-lookup.hlsl';
+    const document = TextDocument.create(uri, 'hlsl', 1, text);
+    documents.set(uri, document);
+    for (const [fragment, line, type] of [['float a', 3, 'float4'], ['return v', 0, 'float2']]) {
+        const position = locate(text, fragment, 'v.x');
+        const targets = provideDefinition(context, document, position, noToken);
+        assert.deepEqual(targets.map(target => target.range.start.line), [line]);
+        assert.equal(hoverCode(provideHover(context, document, position, noToken)), `${type} v;`);
+    }
+});
