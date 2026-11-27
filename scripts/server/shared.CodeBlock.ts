@@ -79,9 +79,11 @@ const findBlockBoundary = (tokens: readonly Token[], from: number, keyword: stri
         if (token.text === keyword)
             return token;
 
-        // 新段的独立起始标记截断未闭合段，避免借用下一个 Pass 的结束标记。
+        // 支持独立标记以及与 Pass 开括号同一行的标记。
+        const previous = tokens[index - 1];
+        const opensPass = previous?.text === '{' && tokens[index - 2]?.text === 'Pass';
         const next = tokens[index + 1];
-        if (token.newlineBefore && startKeywords.has(token.text) &&
+        if (startKeywords.has(token.text) && (token.newlineBefore || opensPass) &&
             (!next || next.newlineBefore || next.kind === 'comment'))
             return token;
     }

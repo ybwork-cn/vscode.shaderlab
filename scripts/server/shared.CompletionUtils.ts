@@ -1,7 +1,9 @@
-import { Position } from 'vscode-languageserver';
+import { Position, Range } from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { Token, tokenize, normalizeNewlines } from './shared.Tokenizer.js';
 import { isWordChar, normalizedDocument } from './shared.TextUtils.js';
+import { findCodeBlockAt, parseCodeBlocks } from './shared.CodeBlock.js';
+import { getSymbolCache } from './shared.SymbolCache.js';
 
 /**
  * 补全辅助：成员访问识别与变量类型推断
@@ -125,7 +127,22 @@ const findPreviousDeclarator = (tokens: readonly Token[], commaIndex: number): n
         if (text === ',' || text === ';' || text === '(' || text === '{')
             break;
     }
-    return candidate;
+    return skipArrayDimensions(tokens, candidate);
+};
+
+/** 跳过声明项尾部的一个或多个数组维度。 */
+const skipArrayDimensions = (tokens: readonly Token[], from: number): number => {
+    let index = from;
+    while (tokens[index]?.text === ']') {
+        let depth = 1;
+        for (index--; index >= 0 && depth > 0; index--) {
+            if (tokens[index].text === ']')
+                depth++;
+            else if (tokens[index].text === '[')
+                depth--;
+        }
+    }
+    return index;
 };
 
 const nonTypeKeywords = new Set(['return', 'case', 'else', 'discard', 'break', 'continue']);
@@ -147,11 +164,69 @@ const resolveDeclaredType = (tokens: readonly Token[], nameIndex: number): strin
 
 type ScopedDeclaration = { type: string; token: Token };
 type VariableScope = {
-    boundary: '{' | '(' | null;
+    boundary: '{' | '(' | 'statement' | null;
     declaration: ScopedDeclaration | null;
     bodyKind?: 'function' | 'for';
+    endIndex?: number;
 };
 
+const controlStatements = new Set(['if', 'for', 'while', 'switch']);
+
+/** 返回语句后的 token 下标。编辑中的未完成语句保持作用域打开。 */
+const findStatementEnd = (tokens: readonly Token[], start: number, depth = 0): number => {
+    if (depth >= 64 || !tokens[start])
+        return Infinity;
+    const head = tokens[start].text;
+    if (controlStatements.has(head)) {
+        const body = findBalancedEnd(tokens, start + 1);
+        const end = findStatementEnd(tokens, body, depth + 1);
+        return head === 'if' && tokens[end]?.text === 'else'
+            ? findStatementEnd(tokens, end + 1, depth + 1)
+            : end;
+    }
+    if (head === 'do') {
+        const condition = findStatementEnd(tokens, start + 1, depth + 1);
+        return tokens[condition]?.text === 'while' ? findStatementEnd(tokens, condition, depth + 1) : Infinity;
+    }
+    if (head === '{')
+        return findBalancedEnd(tokens, start);
+
+    for (let index = start; index < tokens.length;) {
+        const text = tokens[index].text;
+        if (text === ';')
+            return index + 1;
+        if (text === '}')
+            return index;
+        index = openingDelimiters[text] ? findBalancedEnd(tokens, index) : index + 1;
+    }
+    return Infinity;
+};
+
+const openingDelimiters: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}' };
+
+const findBalancedEnd = (tokens: readonly Token[], start: number): number => {
+    const firstClose = openingDelimiters[tokens[start]?.text];
+    if (!firstClose)
+        return Infinity;
+    const expected = [firstClose];
+    for (let index = start + 1; index < tokens.length; index++) {
+        const text = tokens[index].text;
+        if (openingDelimiters[text]) {
+            expected.push(openingDelimiters[text]);
+        }
+        else if (text === expected[expected.length - 1]) {
+            expected.pop();
+            if (expected.length === 0)
+                return index + 1;
+        }
+    }
+    return Infinity;
+};
+
+const expireStatementScopes = (scopes: VariableScope[], index: number): void => {
+    while ((scopes[scopes.length - 1].endIndex ?? Infinity) <= index)
+        scopes.pop();
+};
 /** 参数和循环初始化变量只传入其对应语句体。 */
 const findFunctionBody = (tokens: readonly Token[], close: number): number => {
     const next = close + 1;
@@ -160,14 +235,49 @@ const findFunctionBody = (tokens: readonly Token[], close: number): number => {
     return tokens[next]?.text === '{' ? next : -1;
 };
 
-/** 只使用光标位置仍然可见的声明，保留外层声明和最近的遮蔽关系。 */
+/** 按作用域顺序查找当前段及同语言共享段，保留原文行列坐标。 */
+const getDeclarationRanges = (document: TextDocument, position: Position): Range[] => {
+    if (document.languageId !== 'shaderlab')
+        return [{ start: { line: 0, character: 0 }, end: position }];
+
+    const blocks = parseCodeBlocks(document, document.languageId, true);
+    const current = findCodeBlockAt(blocks, position);
+    if (!current)
+        return [];
+
+    const ranges: Range[] = [{ start: current.bodyRange.start, end: position }];
+    const visible = getSymbolCache()?.getCachedDocument(document).getVisibleCodeBlocks(position) ?? [];
+    const blocksByStart = new Map(blocks.map(block => [block.startKeywordOffset, block]));
+    const source = normalizedDocument(document);
+    for (const symbol of visible) {
+        const block = blocksByStart.get(source.offsetAt(symbol.selectionRange.start));
+        if (block && block !== current)
+            ranges.push(block.bodyRange);
+    }
+    return ranges;
+};
+
 const findVariableDeclaration = (document: TextDocument, variableName: string, position: Position): ScopedDeclaration | null => {
-    const textBefore = document.getText({ start: { line: 0, character: 0 }, end: position });
-    const tokens = tokenize(normalizeNewlines(textBefore)).filter(t => t.kind !== 'eof' && t.kind !== 'comment');
+    const source = normalizedDocument(document);
+    for (const range of getDeclarationRanges(document, position)) {
+        const declaration = scanVariableDeclaration(source.getText(range), variableName);
+        if (declaration) {
+            const offset = source.offsetAt(range.start);
+            const { token, type } = declaration;
+            return { type, token: { ...token, start: token.start + offset, end: token.end + offset } };
+        }
+    }
+    return null;
+};
+
+/** 只使用扫描区域末尾仍然可见的声明。 */
+const scanVariableDeclaration = (text: string, variableName: string): ScopedDeclaration | null => {
+    const tokens = tokenize(text).filter(t => t.kind !== 'eof' && t.kind !== 'comment');
     const scopes: VariableScope[] = [{ boundary: null, declaration: null }];
     const bodyDeclarations = new Map<number, ScopedDeclaration>();
 
     for (const [index, current] of tokens.entries()) {
+        expireStatementScopes(scopes, index);
         const scope = scopes[scopes.length - 1];
         if (current.kind === 'punct') {
             updateVariableScopes(tokens, scopes, bodyDeclarations, index);
@@ -180,6 +290,7 @@ const findVariableDeclaration = (document: TextDocument, variableName: string, p
         }
     }
 
+    expireStatementScopes(scopes, tokens.length);
     return scopes.reverse().find(scope => scope.declaration !== null)?.declaration ?? null;
 };
 
@@ -204,8 +315,13 @@ const updateVariableScopes = (
             scopes.pop();
             if (scope.bodyKind && scope.declaration) {
                 const body = findFunctionBody(tokens, index);
-                if (body >= 0)
+                if (body >= 0) {
                     bodyDeclarations.set(body, scope.declaration);
+                }
+                else if (scope.bodyKind === 'for') {
+                    const endIndex = findStatementEnd(tokens, index + 1);
+                    scopes.push({ boundary: 'statement', declaration: scope.declaration, endIndex });
+                }
             }
         }
     }

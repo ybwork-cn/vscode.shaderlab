@@ -285,3 +285,33 @@ test('带初始化表达式的多变量声明可遮蔽外层向量', () => {
     const text = ['float2 v;', 'void F() {', 'float a = max(1, 2), b = 3, v = 4;', 'v.', '}'].join('\n');
     assert.equal(completeAfter(text, 'v.', 'v.', 'hlsl').items, null);
 });
+
+test('嵌入语言段只读取当前段和同语言共享段的变量', () => {
+    const text = [
+        'Shader "x" {', 'HLSLINCLUDE', 'float2 v;', 'ENDHLSL',
+        'CGINCLUDE', 'float4 v;', 'ENDCG', 'HLSLPROGRAM',
+        'void F() {', '    v. /* HLSL */', '}', 'ENDHLSL', 'CGPROGRAM',
+        'void G() {', '    v. /* CG */', '}', 'ENDCG', '}',
+    ].join('\r\n');
+    for (const [line, expected] of [['/* HLSL */', ['x', 'y']], ['/* CG */', ['x', 'y', 'z', 'w']]]) {
+        const { items } = completeAfter(text, line, 'v.', 'shaderlab');
+        assert.deepEqual(items.map(item => item.label).filter(label => /^[xyzw]$/.test(label)), expected);
+    }
+});
+
+test('无花括号的 for 循环变量在单条语句内可见', () => {
+    const text = ['float2 v;', 'void F() {', 'for (float4 v = 0; v.x < 1; v.x++)',
+        '    if (v.x) Foo(v. /* inside */); else Foo(v.xy);',
+        '    v. /* outside */', '}'].join('\n');
+    for (const [line, expected] of [['inside', true], ['outside', false]]) {
+        const { items } = completeAfter(text, line, 'v.', 'hlsl');
+        assert.equal(items.some(item => item.label === 'w'), expected);
+    }
+});
+
+test('数组声明项后的标量遮蔽外层向量', () => {
+    for (const declaration of ['float a[2] = {1, 2}, v = 3;', 'float a[2][2], v = 3;']) {
+        const text = ['float2 v;', 'void F() {', declaration, 'v.', '}'].join('\n');
+        assert.equal(completeAfter(text, 'v.', 'v.', 'hlsl').items, null);
+    }
+});

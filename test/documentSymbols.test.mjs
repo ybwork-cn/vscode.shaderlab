@@ -272,3 +272,14 @@ test('缺失 ENDHLSL 时后续 Pass 仍独立解析', () => {
     assert.ok(!blocks[0].bodyText.includes('second'));
     assert.match(blocks[1].bodyText, /float second;/);
 });
+
+test('缺失 ENDHLSL 时识别与 Pass 开括号同行的下一段', () => {
+    const lines = ['Shader "x" {', 'SubShader {', 'Pass {', 'HLSLPROGRAM', 'float first;', '}',
+        'Pass { HLSLPROGRAM', 'float second;', 'ENDHLSL', '}', '}', '}'];
+    const doc = TextDocument.create('file:///inline-pass.shader', 'shaderlab', 1, lines.join('\n'));
+    assert.deepEqual(parseCodeBlocks(doc, 'shaderlab').map(block => block.startLine), [6]);
+    const blocks = parseCodeBlocks(doc, 'shaderlab', true);
+    assert.deepEqual(blocks.map(block => block.startLine), [3, 6]);
+    assert.equal(blocks[0].bodyRange.end.line, 6);
+    assert.match(blocks[1].bodyText, /float second;/);
+});

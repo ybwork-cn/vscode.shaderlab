@@ -319,7 +319,8 @@ class CachedDocument {
         }
     }
 
-    private getVisibleCodeBlocks(position: Position): DocumentSymbol[] {
+    /** 当前位置所在代码段及按作用域排序的同语言共享段。 */
+    public getVisibleCodeBlocks(position: Position): DocumentSymbol[] {
         const stack: DocumentSymbol[] = [];
         for (const root of this.symbols) {
             if (getSymbolStack(root, position, stack))
