@@ -83,76 +83,66 @@
         "semanticTokenTypes": [
             { "id": "shaderPragma", "superType": "keyword", "description": "Shader pragma directive and option" },
             { "id": "shaderPragmaStage", "superType": "keyword", "description": "Shader stage named by a pragma" },
-            { "id": "shaderPragmaEntryPoint", "superType": "function", "description": "Shader entry point named by a pragma" }
+            { "id": "shaderPragmaEntryPoint", "superType": "function", "description": "Shader entry point named by a pragma" },
+            { "id": "shaderSemantic", "description": "Shader input or output semantic such as SV_Position" }
+        ],
+        "semanticTokenModifiers": [
+            { "id": "controlFlow", "description": "Control-flow keyword" },
+            { "id": "storage", "description": "Storage, parameter, or interpolation qualifier" },
+            { "id": "literal", "description": "Built-in language literal" },
+            { "id": "directive", "description": "Preprocessor directive" }
         ],
         "semanticTokenScopes": [
             {
+                "scopes": {
+                    "keyword.controlFlow": ["keyword.control"],
+                    "keyword.storage": ["storage.modifier"],
+                    "keyword.literal": ["constant.language"],
+                    "keyword.directive": ["keyword.control.directive"],
+                    "shaderPragma": ["keyword.control.directive.pragma"],
+                    "shaderPragmaStage": ["keyword.type"],
+                    "shaderPragmaEntryPoint": ["entity.name.function"],
+                    "shaderSemantic": ["constant.language.semantic"],
+                    "shaderSemantic.defaultLibrary": ["constant.language.semantic"]
+                }
+            },
+            {
                 "language": "shaderlab",
                 "scopes": {
-                    "type": ["storage.type.shaderlab"],
-                    "struct": ["entity.name.type.struct.shaderlab"],
-                    "property": ["variable.other.property.shaderlab"],
-                    "variable": ["variable.other.shaderlab"],
-                    "method": ["entity.name.function.shaderlab"],
-                    "macro": ["entity.name.function.preprocessor.shaderlab"],
-                    "keyword": ["keyword.other.shaderlab"],
-                    "comment": ["comment.shaderlab"],
-                    "string": ["string.quoted.double.shaderlab"],
-                    "number": ["constant.numeric.shaderlab"],
-                    "operator": ["keyword.operator.shaderlab"],
-                    "parameter": ["variable.parameter.shaderlab"],
-                    "decorator": ["support.type.attributename.shaderlab"],
-                    "enumMember": ["constant.language.shaderlab"],
-                    "function": ["support.function.shaderlab"],
-                    "shaderPragma": ["keyword.define.shaderlab"],
-                    "shaderPragmaStage": ["keyword.type.shaderlab"],
-                    "shaderPragmaEntryPoint": ["support.function.hlsl"]
+                    "type.defaultLibrary": ["storage.type"],
+                    "struct": ["entity.name.type.struct"],
+                    "comment": ["comment"],
+                    "string": ["string.quoted.double"],
+                    "number": ["constant.numeric"],
+                    "operator": ["keyword.operator"],
+                    "keyword": ["keyword"],
+                    "decorator": ["entity.name.function.decorator"]
                 }
             },
             {
                 "language": "hlsl",
                 "scopes": {
-                    "type": ["storage.type.hlsl"],
-                    "struct": ["entity.name.type.struct.hlsl"],
-                    "property": ["variable.other.property.hlsl"],
-                    "variable": ["variable.other.hlsl"],
-                    "method": ["entity.name.function.hlsl"],
-                    "macro": ["entity.name.function.preprocessor.hlsl"],
-                    "keyword": ["keyword.other.hlsl"],
-                    "comment": ["comment.hlsl"],
-                    "string": ["string.quoted.double.hlsl"],
-                    "number": ["constant.numeric.hlsl"],
-                    "operator": ["keyword.operator.hlsl"],
-                    "parameter": ["variable.parameter.hlsl"],
-                    "decorator": ["entity.name.function.decorator.hlsl"],
-                    "enumMember": ["constant.language.hlsl"],
-                    "function": ["support.function.hlsl"],
-                    "shaderPragma": ["keyword.control.preprocessor.hlsl"],
-                    "shaderPragmaStage": ["keyword.type.shaderlab"],
-                    "shaderPragmaEntryPoint": ["support.function.hlsl"]
+                    "type.defaultLibrary": ["storage.type"],
+                    "struct": ["entity.name.type.struct"],
+                    "comment": ["comment"],
+                    "string": ["string.quoted.double"],
+                    "number": ["constant.numeric"],
+                    "operator": ["keyword.operator"],
+                    "keyword": ["keyword"],
+                    "decorator": ["entity.name.function.decorator"]
                 }
             },
             {
                 "language": "cg",
                 "scopes": {
-                    "type": ["storage.type.cg"],
-                    "struct": ["entity.name.type.struct.cg"],
-                    "property": ["variable.other.property.cg"],
-                    "variable": ["variable.other.cg"],
-                    "method": ["entity.name.function.cg"],
-                    "macro": ["entity.name.function.preprocessor.cg"],
-                    "keyword": ["keyword.other.cg"],
-                    "comment": ["comment.cg"],
-                    "string": ["string.quoted.double.cg"],
-                    "number": ["constant.numeric.cg"],
-                    "operator": ["keyword.operator.cg"],
-                    "parameter": ["variable.parameter.cg"],
-                    "decorator": ["entity.name.function.decorator.cg"],
-                    "enumMember": ["constant.language.cg"],
-                    "function": ["support.function.cg"],
-                    "shaderPragma": ["keyword.control.preprocessor.hlsl"],
-                    "shaderPragmaStage": ["keyword.type.shaderlab"],
-                    "shaderPragmaEntryPoint": ["support.function.hlsl"]
+                    "type.defaultLibrary": ["storage.type"],
+                    "struct": ["entity.name.type.struct"],
+                    "comment": ["comment"],
+                    "string": ["string.quoted.double"],
+                    "number": ["constant.numeric"],
+                    "operator": ["keyword.operator"],
+                    "keyword": ["keyword"],
+                    "decorator": ["entity.name.function.decorator"]
                 }
             }
         ],

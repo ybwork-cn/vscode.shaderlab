@@ -67,28 +67,14 @@ test('三种语言默认启用语义高亮且扩展未注册 TextMate grammar', 
 
 // ===== package.json scope 覆盖 =====
 
-test('每种语言的 semanticTokenScopes 覆盖全部 tokenType', () => {
-    const pkg = readPackageJson();
-    const entries = pkg.contributes?.semanticTokenScopes ?? [];
-    assert.ok(entries.length > 0, 'package.json 应有 semanticTokenScopes');
-
-    for (const entry of entries) {
-        const scoped = Object.keys(entry.scopes ?? {});
-        const missing = tokenTypes.filter(type => !scoped.includes(type));
-        assert.deepEqual(missing, [],
-            `${entry.language} 缺少 scope: ${missing.join(', ')}`);
-
-        const extra = scoped.filter(scope => !tokenTypes.includes(scope));
-        assert.deepEqual(extra, [],
-            `${entry.language} 有 legend 中不存在的 scope: ${extra.join(', ')}`);
+test('主题 scope 使用 legend 中声明的类型和修饰符', () => {
+    const { semanticTokenScopes } = readPackageJson().contributes;
+    for (const { scopes } of semanticTokenScopes) {
+        assert.deepEqual(Object.keys(scopes).filter(scope => {
+            const [type, ...modifiers] = scope.split('.');
+            return !tokenTypes.includes(type) || modifiers.some(modifier => !tokenModifiers.includes(modifier));
+        }), []);
     }
-});
-
-test('三种语言都配置了 semanticTokenScopes', () => {
-    const pkg = readPackageJson();
-    const languages = (pkg.contributes?.semanticTokenScopes ?? []).map(e => e.language);
-    for (const expected of ['shaderlab', 'hlsl', 'cg'])
-        assert.ok(languages.includes(expected), `缺少 ${expected} 的 semanticTokenScopes`);
 });
 
 // ===== 运行时产出的类型都可渲染 =====
@@ -145,6 +131,25 @@ test('语义标记仍能标记结构体、函数与字段', () => {
     const counts = countTokenTypes(tokens.data);
 
     assert.ok((counts.get('struct') ?? 0) > 0, '应有 struct 标记');
-    assert.ok((counts.get('method') ?? 0) > 0, '应有 method 标记');
+    assert.ok((counts.get('function') ?? 0) > 0, '应有 function 标记');
     assert.ok((counts.get('property') ?? 0) > 0, '应有 property 标记');
+});
+
+test('三种着色器语言使用与 TypeScript 习惯一致的主题 scope', () => {
+    const { semanticTokenModifiers, semanticTokenScopes, semanticTokenTypes } = readPackageJson().contributes;
+    const [shared, ...languages] = semanticTokenScopes;
+    assert.equal(shared.language, undefined);
+    assert.deepEqual(languages.map(entry => entry.language), ['shaderlab', 'hlsl', 'cg']);
+    for (const { scopes } of languages) {
+        assert.deepEqual(scopes['type.defaultLibrary'], ['storage.type']);
+        assert.deepEqual(scopes.struct, ['entity.name.type.struct']);
+        assert.deepEqual(scopes.operator, ['keyword.operator']);
+    }
+    assert.deepEqual(shared.scopes['keyword.controlFlow'], ['keyword.control']);
+    assert.deepEqual(shared.scopes['keyword.storage'], ['storage.modifier']);
+    assert.deepEqual(shared.scopes['keyword.literal'], ['constant.language']);
+    assert.deepEqual(shared.scopes['keyword.directive'], ['keyword.control.directive']);
+    assert.deepEqual(shared.scopes['shaderSemantic.defaultLibrary'], ['constant.language.semantic']);
+    assert.deepEqual(semanticTokenModifiers.map(entry => entry.id), tokenModifiers.slice(2));
+    assert.ok(semanticTokenTypes.some(entry => entry.id === 'shaderSemantic'));
 });

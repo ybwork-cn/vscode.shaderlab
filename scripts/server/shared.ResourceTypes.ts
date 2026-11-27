@@ -262,6 +262,7 @@ export {
     resourceTypes,
     parseResourceDeclarations,
     parseResourceTypes,
+    isInstancingBufferBoundary,
     createResourceTypeSet,
     readGenericArguments,
 };
