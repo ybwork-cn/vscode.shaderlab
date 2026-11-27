@@ -147,37 +147,11 @@ const getSemanticCompletionItems = (): CompletionItem[] => {
     return cachedSemanticItems;
 };
 
-/**
- * 结构体字段补全
- */
-const provideStructFieldCompletion = (
-    context: ServerContext,
-    document: TextDocument,
-    position: Position,
-    typeName: string,
-    token: CancellationToken
-): CompletionItem[] => {
-    const cache = getSymbolCache();
-    if (!cache)
-        return [];
-
-    const cached = cache.getCachedDocument(document);
-    const structSymbol = cached.queryExportedSymbolRecursion(
-        context,
-        sym => sym.kind === SymbolKind.Struct && sym.name === typeName,
-        token,
-        position
+/** 查找当前代码段或 include 链中可见的结构体。 */
+const findStruct = (context: ServerContext, document: TextDocument, position: Position, typeName: string, token: CancellationToken) =>
+    getSymbolCache()?.getCachedDocument(document).queryExportedSymbolRecursion(
+        context, symbol => symbol.kind === SymbolKind.Struct && symbol.name === typeName, token, position
     );
-    if (!structSymbol)
-        return [];
-
-    return (structSymbol.children ?? []).map(field => ({
-        label: field.name,
-        kind: CompletionItemKind.Field,
-        detail: field.detail,
-        sortText: '0_' + field.name,
-    }));
-};
 
 /**
  * Swizzle 补全（.xyz / .rgb）
@@ -290,15 +264,23 @@ const provideHlslCompletion = (
 
     // 1. 成员访问 `.`
     // triggerCharacter 为 '.' 时光标刚在点之后，行前缀中已包含该点
-    const memberAccess = readMemberAccess(linePrefix);
+    const memberAccess = readMemberAccess(document, position);
     if (triggerCharacter === '.' || memberAccess !== null) {
-        const typeName = memberAccess && findMemberAccessType(document, memberAccess, position);
+        const lookup = (type: string) => findStruct(context, document, position, type, token);
+        const typeName = memberAccess && findMemberAccessType(document, memberAccess, position,
+            (type, name) => lookup(type)?.children?.find(field => field.name === name)?.detail);
         if (!typeName)
             return null;
 
-        const fieldItems = provideStructFieldCompletion(context, document, position, typeName, token);
-        if (fieldItems.length > 0)
-            return fieldItems;
+        const fields = lookup(typeName)?.children;
+        if (fields?.length) {
+            return fields.map(field => ({
+                label: field.name,
+                kind: CompletionItemKind.Field,
+                detail: field.detail,
+                sortText: '0_' + field.name,
+            }));
+        }
 
         const swizzleItems = provideSwizzleCompletion(typeName);
         return swizzleItems.length > 0 ? swizzleItems : null;

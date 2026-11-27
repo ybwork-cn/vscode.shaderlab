@@ -222,3 +222,10 @@ test('括号表达式作为第二个参数时，逗号后保留一个空格', ()
     assert.equal(format(input, 'hlsl'), expected);
     assert.equal(format(expected, 'hlsl'), expected);
 });
+
+test('Grouped ternary operands and for conditions follow separator spacing', () => {
+    const ternary = 'float F(bool t, float a, float b) { return t ? (a) : (b); }\n';
+    const loop = 'void F() { for (; (true);) { break; } }\n';
+    assert.equal(format(ternary.replace(' ? (a) : (b)', '?(a):(b)'), 'hlsl'), ternary);
+    assert.equal(format(loop.replace('; (true)', ';(true)'), 'hlsl'), loop);
+});

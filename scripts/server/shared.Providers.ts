@@ -321,18 +321,32 @@ const buildOverloadHover = (
     if (candidates.length < 2 || !candidates.some(candidate => candidate.symbol === found.symbol))
         return buildSymbolHover(context, document, found);
 
-    const types = readCallTypes(document, wordRange.end);
-    const withDocuments = candidates.flatMap(candidate => {
+    const withDocuments = readOverloadDocuments(context, document, candidates);
+    const exact = findExactOverload(document, wordRange.end, candidates, withDocuments);
+    if (exact)
+        return buildSymbolHover(context, document, exact);
+    const signatures = withDocuments.map(({ candidate, source }) => getDefinitionText(source, candidate.symbol));
+    return buildHover([...new Set(signatures)].join('\n'), document.languageId === 'cg' ? 'cg' : 'hlsl');
+};
+
+const readOverloadDocuments = (context: ServerContext, document: TextDocument, candidates: readonly SymbolLocation[]) =>
+    candidates.flatMap(candidate => {
         const source = candidate.uri === document.uri ? document : context.getDocument(candidate.uri);
         return source ? [{ candidate, source }] : [];
     });
-    if (types && withDocuments.length === candidates.length) {
-        const exact = withDocuments.filter(({ candidate, source }) => matchesParameterTypes(source, candidate.symbol, types));
-        if (exact.length === 1)
-            return buildSymbolHover(context, document, exact[0].candidate);
-    }
-    const signatures = withDocuments.map(({ candidate, source }) => getDefinitionText(source, candidate.symbol));
-    return buildHover([...new Set(signatures)].join('\n'), document.languageId === 'cg' ? 'cg' : 'hlsl');
+
+/** 只有全部候选可比较且恰有一个精确匹配时才缩小结果。 */
+const findExactOverload = (
+    document: TextDocument, wordEnd: Position, candidates: readonly SymbolLocation[],
+    withDocuments: ReturnType<typeof readOverloadDocuments>
+): SymbolLocation | undefined => {
+    if (candidates.length < 2 || withDocuments.length !== candidates.length)
+        return undefined;
+    const types = readCallTypes(document, wordEnd);
+    if (!types)
+        return undefined;
+    const exact = withDocuments.filter(({ candidate, source }) => matchesParameterTypes(source, candidate.symbol, types));
+    return exact.length === 1 ? exact[0].candidate : undefined;
 };
 
 /**
@@ -391,29 +405,36 @@ const provideDefinition = (
     if (!word)
         return [];
 
-    const results: Location[] = [];
+    const candidates: SymbolLocation[] = [];
     const cached = cache.getCachedDocument(document);
 
-    // 优先解析当前作用域，避免同名全局符号遮盖局部定义。
+    // 局部变量优先，函数则继续收集同名重载。
     const local = findSymbolInStack(document, word, position, cached.getSymbolStack(position));
-    if (local) {
-        results.push({ uri: local.uri, range: local.symbol.selectionRange });
+    if (local && !isFunctionSymbol(local.symbol)) {
+        candidates.push(local);
     }
     else {
         const ownSymbols = cached.getVisibleExports(position).filter(symbol => symbol.name === word);
         for (const symbol of ownSymbols)
-            results.push({ uri: document.uri, range: symbol.selectionRange });
+            candidates.push({ uri: document.uri, symbol });
+        if (local && !ownSymbols.includes(local.symbol))
+            candidates.unshift(local);
     }
 
-    // include 链（只处理文档顶级导出符号）
     cached.foreachIncludeRecursion(context, token, target => {
-        const symbols = target.queryExportedSymbols(symbol => symbol.name === word);
-        for (const symbol of symbols)
-            results.push({ uri: target.uri, range: symbol.selectionRange });
+        for (const symbol of target.queryExportedSymbols(symbol => symbol.name === word))
+            candidates.push({ uri: target.uri, symbol });
         return true;
     }, position);
 
-    return results;
+    const toLocation = ({ uri, symbol }: SymbolLocation): Location => ({ uri, range: symbol.selectionRange });
+    const wordEnd = textUtils.wordRangeAt(document, position)?.end ?? position;
+    if (candidates.length > 1 && candidates.every(candidate => isFunctionSymbol(candidate.symbol))) {
+        const exact = findExactOverload(document, wordEnd, candidates, readOverloadDocuments(context, document, candidates));
+        if (exact)
+            return [toLocation(exact)];
+    }
+    return candidates.map(toLocation);
 };
 
 /** 代码段内未命中结构体字段时，交给 HLSL 补全处理。 */
@@ -427,20 +448,16 @@ const provideCompletion = (
 
     if (isInsideComment(document, position))
         return [];
-    const linePrefix = textUtils.lineText(document, position.line).substring(0, position.character);
-    const access = readMemberAccess(linePrefix);
-    if (!access)
+    const access = readMemberAccess(document, position);
+    const cached = getSymbolCache()?.getCachedDocument(document);
+    if (!access || !cached)
         return null;
 
-    const typeName = findMemberAccessType(document, access, position);
-    const cache = getSymbolCache();
-    if (!typeName || !cache)
-        return null;
-
-    const cached = cache.getCachedDocument(document);
-    const target = cached.getVisibleExports(position).find(symbol =>
-        symbol.kind === SymbolKind.Struct && symbol.name === typeName);
-    const fields = target?.children;
+    const visible = cached.getVisibleExports(position);
+    const lookup = (type: string) => visible.find(symbol => symbol.kind === SymbolKind.Struct && symbol.name === type);
+    const typeName = findMemberAccessType(document, access, position,
+        (type, name) => lookup(type)?.children?.find(field => field.name === name)?.detail);
+    const fields = typeName ? lookup(typeName)?.children : undefined;
     if (!fields?.length)
         return null;
 

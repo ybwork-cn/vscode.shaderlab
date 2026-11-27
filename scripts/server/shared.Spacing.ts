@@ -33,6 +33,8 @@ const opensNoSpaceAfter = new Set(['(', '[', '.', '::']);
 /** 右括号类：其左侧不加空格 */
 const closesNoSpaceBefore = new Set([')', ']', ',', ';']);
 
+const groupingSeparators = new Set([',', ';', '?', ':']);
+
 /**
  * 判断 `-`/`+` 在该位置是否为一元符号
  */
@@ -58,7 +60,7 @@ const bracketRule = (left: Token, right: Token): boolean | null => {
         if (left.kind === 'identifier' && controlKeywords.has(l))
             return true;
         // 分隔符或二元运算符后的分组括号需要空格，如 `, (` 和 `= (`。
-        return left.kind === 'punct' && (l === ',' || binaryOperators.has(l));
+        return left.kind === 'punct' && (groupingSeparators.has(l) || binaryOperators.has(l));
     }
 
     if (closesNoSpaceBefore.has(r))

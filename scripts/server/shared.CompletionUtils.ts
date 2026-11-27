@@ -45,21 +45,32 @@ const readWordStartBackward = (text: string, end: number): number => {
     return start;
 };
 
-type MemberAccess = { variableName: string; indices: number };
+type MemberAccess = { variableName: string; indices: number }[];
 
-/** 识别点号前的变量及其连续下标，供结构体字段和向量分量补全共用。 */
-const readMemberAccess = (linePrefix: string): MemberAccess | null => {
-    const end = linePrefix.trimEnd().length;
-    const cursor = skipWhitespaceBackward(linePrefix, readWordStartBackward(linePrefix, end) - 1);
-    if (cursor < 0 || linePrefix[cursor] !== '.')
+/** 从光标前读取完整的成员链，允许方括号内跨行。 */
+const readMemberAccess = (document: TextDocument, position: Position): MemberAccess | null => {
+    const source = normalizedDocument(document);
+    const prefix = source.getText().slice(0, source.offsetAt(position));
+    const end = prefix.trimEnd().length;
+    const cursor = skipWhitespaceBackward(prefix, readWordStartBackward(prefix, end) - 1);
+    if (cursor < 0 || prefix[cursor] !== '.')
         return null;
 
-    const tokens = tokenize(linePrefix.slice(0, cursor)).filter(t => t.kind !== 'eof' && t.kind !== 'comment');
-    const { index, dimensions } = readTrailingSubscripts(tokens, tokens.length - 1);
-    const receiver = tokens[index];
-    if (receiver?.kind !== 'identifier' || tokens[index - 1]?.text === '.')
-        return null;
-    return { variableName: receiver.text, indices: dimensions };
+    const tokens = tokenize(prefix.slice(0, cursor)).filter(t => t.kind !== 'eof' && t.kind !== 'comment');
+    const chain: MemberAccess = [];
+    let tail = tokens.length - 1;
+    while (tail >= 0) {
+        const { index, dimensions } = readTrailingSubscripts(tokens, tail);
+        const receiver = tokens[index];
+        if (receiver?.kind !== 'identifier')
+            return null;
+        chain.push({ variableName: receiver.text, indices: dimensions });
+        // 换行后的标识符可以开始新的编辑语句，方括号内的换行不受影响。
+        if (receiver.newlineBefore || tokens[index - 1]?.text !== '.')
+            return chain.reverse();
+        tail = index - 2;
+    }
+    return null;
 };
 
 /**
@@ -345,10 +356,31 @@ const getBodyKind = (tokens: readonly Token[], index: number): VariableScope['bo
     return undefined;
 };
 
-/** 仅在下标消耗了全部数组维度时返回元素类型。 */
-const findMemberAccessType = (document: TextDocument, access: MemberAccess, position: Position): string | null => {
-    const declaration = findVariableDeclaration(document, access.variableName, position);
-    return declaration && declaration.arrayRank === access.indices ? declaration.type : null;
+/** 沿结构体字段解析类型，每一级下标必须覆盖对应的数组维度。 */
+const findMemberAccessType = (
+    document: TextDocument,
+    access: MemberAccess,
+    position: Position,
+    findFieldType: (type: string, field: string) => string | undefined
+): string | null => {
+    const [root, ...fields] = access;
+    const declaration = findVariableDeclaration(document, root.variableName, position);
+    if (!declaration || declaration.arrayRank !== root.indices)
+        return null;
+
+    let type = declaration.type;
+    for (const field of fields) {
+        const detail = findFieldType(type, field.variableName);
+        if (!detail)
+            return null;
+        const tokens = tokenize(detail);
+        const dimensions = tokens.findIndex(token => token.text === '[');
+        const rank = dimensions < 0 ? 0 : countArrayRank(tokens, dimensions);
+        if (rank !== field.indices)
+            return null;
+        type = dimensions < 0 ? detail : detail.slice(0, tokens[dimensions].start).trim();
+    }
+    return type;
 };
 
 /** 仅用确定的整数维度匹配重载，其他维度交给候选列表。 */

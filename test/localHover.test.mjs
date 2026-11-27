@@ -352,3 +352,15 @@ test('同一行定义的函数各自显示对应签名', () => {
     const position = document.positionAt(text.lastIndexOf('Second'));
     assert.equal(hoverCode(provideHover(context, document, position, noToken)), 'float Second(/* { */)');
 });
+
+test('Definition selects a unique exact overload and preserves ambiguous candidates', () => {
+    const text = ['float Pick(float v) { return v; }', 'float3 Pick(float3 v) { return v; }',
+        'float3 G(float3 x) { return Pick(x); }',
+        'float3 H(float3 x) { return Pick(x + x); }'].join('\n');
+    const doc = TextDocument.create('file:///overload-definition.hlsl', 'hlsl', 1, text);
+    documents.set(doc.uri, doc);
+    const targets = line => provideDefinition(context, doc, locate(text, line, 'Pick('), noToken)
+        .map(target => target.range.start.line);
+    assert.deepEqual(targets('float3 G'), [1]);
+    assert.deepEqual(targets('float3 H'), [0, 1]);
+});

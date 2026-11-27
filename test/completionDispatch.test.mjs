@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { TextDocument } = require('vscode-languageserver-textdocument');
 const { buildDocumentSymbols } = require('../dist/server/shaderlab.DocumentSymbolProvider.js');
+const { buildHlslDocumentSymbols } = require('../dist/server/hlsl.DocumentSymbolProvider.js');
 const { provideCompletion } = require('../dist/server/shared.Providers.js');
 const { provideHlslCompletion } = require('../dist/server/hlsl.CompletionItemProvider.js');
 const { initSymbolCache } = require('../dist/server/shared.SymbolCache.js');
@@ -20,7 +21,9 @@ const documents = new Map();
 const context = {
     workspaceFolders: [],
     getDocument: (uri) => documents.get(uri) ?? null,
-    getDocumentSymbols: (document) => buildDocumentSymbols(document, noToken),
+    getDocumentSymbols: document => document.languageId === 'shaderlab'
+        ? buildDocumentSymbols(document, noToken)
+        : buildHlslDocumentSymbols(document, noToken),
 };
 initSymbolCache(context);
 
@@ -347,4 +350,28 @@ test('嵌入 HLSL 为结构体数组元素补全字段', () => {
     assert.equal(array.items?.length ?? 0, 0);
     const element = completeAfter(text, 'values[0].', 'values[0].', 'shaderlab');
     assert.deepEqual(element.items?.map(item => item.label), ['strength']);
+});
+
+test('Chained struct fields resolve to indexed vector elements', () => {
+    const body = ['struct Data { float4 color; float3 samples[2]; };',
+        'Data obj; Data values[2];', 'void F() {', 'obj.color.', 'values[0].color.',
+        'values[0].samples[1].', 'values[0].samples.', '}'];
+    for (const language of ['hlsl', 'shaderlab']) {
+        const text = (language === 'hlsl' ? body : ['Shader "x" {', 'HLSLPROGRAM', ...body, 'ENDHLSL', '}']).join('\n');
+        for (const [expression, axes] of [['obj.color.', 'xyzw'], ['values[0].color.', 'xyzw'],
+            ['values[0].samples[1].', 'xyz'], ['values[0].samples.', '']]) {
+            const { items } = completeAfter(text, expression, expression, language);
+            const labels = (items ?? []).map(item => item.label).filter(label => /^[xyzw]$/.test(label));
+            assert.deepEqual(labels, [...axes], `${language} ${expression}`);
+        }
+    }
+});
+
+test('Array subscripts can span lines in member completion', () => {
+    const body = ['float4 colors[2];', 'void F() {', '    colors[', '        0].', '}'];
+    for (const language of ['hlsl', 'shaderlab']) {
+        const text = (language === 'hlsl' ? body : ['Shader "x" {', 'HLSLPROGRAM', ...body, 'ENDHLSL', '}']).join('\r\n');
+        const { items } = completeAfter(text, '0].', '0].', language);
+        assert.deepEqual(items?.slice(0, 4).map(item => item.label), ['x', 'y', 'z', 'w']);
+    }
 });
