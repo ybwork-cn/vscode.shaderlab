@@ -7,11 +7,12 @@ import {
     createParseContext,
     createSymbol,
     createRangeFromOffsets,
-    parseScript,
     tokensInRange,
 } from './shared.DocumentSymbolProvider.js';
 import { CodeBlock, parseCodeBlocks } from './shared.CodeBlock.js';
 import { parseProperties } from './shaderlab.Properties.js';
+import { parseHlslScript } from './hlsl.DocumentSymbolProvider.js';
+import { createResourceTypeSet } from './shared.ResourceTypes.js';
 import { Token } from './shared.Tokenizer.js';
 
 /**
@@ -151,10 +152,8 @@ const parseCodeBlocksInRange = (
         );
         parentSymbol.children.push(node);
 
-        // 代码体按对应语言解析
-        const bodyBracket = new BracketInfo(context.document, block.bodyStartOffset, null);
-        bodyBracket.set_end(block.bodyEndOffset);
-        parseScript(context, node, bodyBracket);
+        // 代码体按对应语言解析（与独立 hlsl 文件共用同一套解析，能力保持一致）
+        parseHlslScript(context, node, block.bodyStartOffset, block.bodyEndOffset);
     }
 };
 
@@ -260,7 +259,8 @@ const buildDocumentSymbols = (document: TextDocument, token: CancellationToken):
     // 每次解析独立创建，避免不同文档/并发解析之间相互影响
     const claimed: ClaimedBlocks = new Set<number>();
 
-    const context = createParseContext(document, token);
+    // 代码段内的纹理/Buffer 由专用解析处理，通用变量解析需跳过这些类型
+    const context = createParseContext(document, token, createResourceTypeSet());
     const blocks = parseCodeBlocks(document, document.languageId);
 
     // 顶层 `Shader "名称" {`

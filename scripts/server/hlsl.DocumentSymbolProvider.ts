@@ -9,6 +9,12 @@ import {
     createSymbol,
     parseScript,
 } from './shared.DocumentSymbolProvider.js';
+import {
+    bufferTypes,
+    createResourceTypeSet,
+    parseResourceTypes,
+    textureTypes,
+} from './shared.ResourceTypes.js';
 
 /**
  * HLSL 文档结构解析（基于 token）
@@ -16,20 +22,6 @@ import {
  * 在通用脚本解析（结构体/函数/变量/cbuffer）之上，
  * 额外识别 #define 宏、纹理与 Buffer 声明。
  */
-
-/** 纹理/采样器类型名 */
-const textureTypes = new Set([
-    'Texture2D', 'Texture3D', 'TextureCube', 'Texture2DArray', 'Texture1D', 'Texture1DArray',
-    'Texture2DMS', 'Texture2DMSArray', 'TextureCubeArray',
-    'SamplerState', 'SamplerComparisonState',
-]);
-
-/** Buffer 类型名 */
-const bufferTypes = new Set([
-    'StructuredBuffer', 'RWStructuredBuffer', 'Buffer', 'RWBuffer',
-    'ByteAddressBuffer', 'RWByteAddressBuffer',
-    'AppendStructuredBuffer', 'ConsumeStructuredBuffer',
-]);
 
 const isNameChar = (ch: string): boolean =>
     (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch === '_';
@@ -128,81 +120,9 @@ const parseDefines = (
 };
 
 /**
- * 从类型名之后解析出元素类型、变量名与后续 token 位置
- */
-const readDeclarationName = (
-    tokens: readonly { kind: string; text: string }[],
-    typeEndIndex: number
-): { elementType: string; nameIndex: number } | null => {
-    let probe = typeEndIndex + 1;
-    let elementType = '';
-
-    // 可选泛型参数 `< 元素类型 >`
-    if (tokens[probe]?.text === '<') {
-        const elementToken = tokens[probe + 1];
-        if (elementToken && elementToken.kind === 'identifier') {
-            elementType = elementToken.text;
-            probe += 2;
-            if (tokens[probe]?.text === '>')
-                probe++;
-        }
-    }
-
-    const nameToken = tokens[probe];
-    if (!nameToken || nameToken.kind !== 'identifier')
-        return null;
-
-    return { elementType, nameIndex: probe };
-};
-
-/**
- * 解析 `类型 [<元素类型>] 名称 [ : register(...) ] ;` 形式的声明
- */
-const parseTypedDeclarations = (
-    context: ParseContext,
-    parentSymbol: DocumentSymbol,
-    startOffset: number,
-    endOffset: number,
-    types: ReadonlySet<string>
-): void => {
-    if (context.token.isCancellationRequested)
-        return;
-
-    const tokens = context.tokens.filter(t => t.start >= startOffset && t.end <= endOffset);
-
-    for (let index = 0; index < tokens.length; index++) {
-        if (context.token.isCancellationRequested)
-            return;
-
-        const typeToken = tokens[index];
-        if (typeToken.kind !== 'identifier' || !types.has(typeToken.text))
-            continue;
-
-        const declaration = readDeclarationName(tokens, index);
-        if (!declaration)
-            continue;
-
-        const nameToken = tokens[declaration.nameIndex];
-        const after = tokens[declaration.nameIndex + 1];
-        if (after && after.text !== ';' && after.text !== ':' && after.text !== ',')
-            continue;
-
-        const detail = declaration.elementType
-            ? `${typeToken.text}<${declaration.elementType}>`
-            : typeToken.text;
-
-        parentSymbol.children.push(createSymbol(
-            nameToken.text,
-            detail,
-            SymbolKind.Variable,
-            createRangeFromOffsets(context, typeToken.start, nameToken.end),
-            createRangeFromOffsets(context, nameToken.start, nameToken.end)
-        ));
-    }
-};
-
-/**
  * 解析 HLSL 脚本段（结构体、函数、变量、宏、纹理、Buffer）
+ *
+ * shaderlab 的嵌入代码段与独立 hlsl 文件都走这里，保证能力一致。
  */
 const parseHlslScript = (
     context: ParseContext,
@@ -213,8 +133,8 @@ const parseHlslScript = (
     if (context.token.isCancellationRequested)
         return;
 
-    parseTypedDeclarations(context, parentSymbol, startOffset, endOffset, textureTypes);
-    parseTypedDeclarations(context, parentSymbol, startOffset, endOffset, bufferTypes);
+    // 纹理/Buffer 走专用解析（通用解析处理不了泛型参数）
+    parseResourceTypes(context, parentSymbol, startOffset, endOffset);
 
     const bracket = new BracketInfo(context.document, startOffset, null);
     bracket.set_end(endOffset);
@@ -230,13 +150,9 @@ const buildHlslDocumentSymbols = (document: TextDocument, token: CancellationTok
     if (token.isCancellationRequested)
         return [];
 
-    // 让通用变量解析跳过纹理/Buffer 类型，避免与专用解析器重复
+    // 让通用变量解析跳过纹理/Buffer 类型，避免与专用解析重复
     // 通过上下文传入而非模块级状态，避免污染后续 shaderlab 解析
-    const context = createParseContext(
-        document,
-        token,
-        new Set([...textureTypes, ...bufferTypes])
-    );
+    const context = createParseContext(document, token, createResourceTypeSet());
     const text = document.getText();
     const range = createRangeFromOffsets(context, 0, text.length);
     const rootSymbol = createSymbol('HLSL', '', SymbolKind.File, range, range);
