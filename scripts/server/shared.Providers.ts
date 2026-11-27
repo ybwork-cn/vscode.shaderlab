@@ -23,6 +23,7 @@ import { findCodeBlockAt, parseCodeBlocks } from './shared.CodeBlock.js';
 import {
     readMemberAccessVariable,
     findVariableType,
+    isInsideComment,
 } from './shared.CompletionUtils.js';
 import { getBuiltinFunctionHover } from '../hlsl.Builtins.js';
 
@@ -360,7 +361,7 @@ const provideDefinition = (
         for (const symbol of symbols)
             results.push({ uri: target.uri, range: symbol.selectionRange });
         return true;
-    });
+    }, position);
 
     return results;
 };
@@ -370,10 +371,12 @@ const provideCompletion = (
     document: TextDocument,
     position: Position
 ): CompletionItem[] | null => {
-    const blocks = parseCodeBlocks(document, document.languageId);
+    const blocks = parseCodeBlocks(document, document.languageId, true);
     if (!findCodeBlockAt(blocks, position))
         return [];
 
+    if (isInsideComment(document, position))
+        return [];
     const linePrefix = textUtils.lineText(document, position.line).substring(0, position.character);
     const variableName = readMemberAccessVariable(linePrefix);
     if (!variableName)

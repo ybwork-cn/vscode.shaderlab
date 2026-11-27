@@ -292,14 +292,16 @@ class CachedDocument {
     public foreachIncludeRecursion(
         context: ServerContext,
         token: CancellationToken,
-        func: (cached: CachedDocument) => boolean
+        func: (cached: CachedDocument) => boolean,
+        position?: Position
     ): void {
         const visitedPaths = new Set<string>();
         const visitedUris = new Set([this.uri]);
         const queue: CachedDocument[] = [this];
 
         for (let index = 0; index < queue.length; index++) {
-            for (const { resolvedPath } of queue[index].includes) {
+            const includes = index === 0 ? this.getVisibleIncludes(position) : queue[index].includes;
+            for (const { resolvedPath } of includes) {
                 if (token.isCancellationRequested)
                     return;
                 if (!resolvedPath || visitedPaths.has(resolvedPath))
@@ -317,11 +319,7 @@ class CachedDocument {
         }
     }
 
-    /** 按光标所在代码段查询导出符号，并纳入当前层级可见的共享段。 */
-    public getVisibleExports(position: Position): readonly DocumentSymbol[] {
-        if (this.document.languageId !== 'shaderlab')
-            return this.exportedSymbols;
-
+    private getVisibleCodeBlocks(position: Position): DocumentSymbol[] {
         const stack: DocumentSymbol[] = [];
         for (const root of this.symbols) {
             if (getSymbolStack(root, position, stack))
@@ -333,14 +331,31 @@ class CachedDocument {
 
         const block = stack[blockIndex];
         const sharedBlockName = block.detail === 'cg' ? 'CGINCLUDE' : 'HLSLINCLUDE';
-        const visible = expandCBufferTBufferChildren(childrenOf(block));
+        const visible = [block];
         for (let index = blockIndex - 1; index >= 0; index--) {
             for (const sibling of childrenOf(stack[index])) {
                 if (sibling !== block && sibling.name === sharedBlockName)
-                    visible.push(...expandCBufferTBufferChildren(childrenOf(sibling)));
+                    visible.push(sibling);
             }
         }
         return visible;
+    }
+
+    /** 按光标所在代码段查询导出符号，并纳入当前层级可见的共享段。 */
+    public getVisibleExports(position: Position): readonly DocumentSymbol[] {
+        if (this.document.languageId !== 'shaderlab')
+            return this.exportedSymbols;
+
+        return this.getVisibleCodeBlocks(position).flatMap(block => expandCBufferTBufferChildren(childrenOf(block)));
+    }
+
+    /** 仅过滤入口文件的 include，后续仍沿头文件的依赖继续查找。 */
+    private getVisibleIncludes(position?: Position): readonly IncludeInfo[] {
+        if (!position || this.document.languageId !== 'shaderlab')
+            return this.includes;
+
+        const blocks = this.getVisibleCodeBlocks(position);
+        return this.includes.filter(include => blocks.some(block => containsPosition(block, include.range.start)));
     }
 
     /** 查找当前作用域或 include 链内首个匹配的导出符号。 */
@@ -364,7 +379,7 @@ class CachedDocument {
                 return true;
             result = { uri: target.uri, symbol };
             return false;
-        });
+        }, position);
         return result;
     }
 

@@ -235,3 +235,39 @@ test('嵌入 HLSL 在结构体字段未命中时回退到向量分量补全', ()
     assert.equal(result.source, 'hlsl');
     assert.deepEqual(result.items.slice(0, 4).map(item => item.label), ['x', 'y', 'z', 'w']);
 });
+
+test('未输入 ENDHLSL 时，代码段末尾仍提供 HLSL 补全', () => {
+    const result = completeAfter('Shader "x" {\nHLSLPROGRAM\nflo', 'flo', 'flo');
+    assert.equal(result.source, 'hlsl');
+    assert.ok(result.items.some(item => item.label === 'float'));
+});
+
+test('向量补全使用当前可见声明，保留参数及块作用域', () => {
+    const text = [
+        'float2 v;',
+        'void First() { float4 v; }',
+        'float F(float3 p) : SV_Target {',
+        '    { float4 p; }',
+        '    v.',
+        '    p.',
+        '}',
+    ].join('\n');
+    const components = name => completeAfter(text, `    ${name}.`, `${name}.`, 'hlsl').items
+        .map(item => item.label).filter(label => 'xyzw'.includes(label) && label.length === 1);
+    assert.deepEqual(components('v'), ['x', 'y']);
+    assert.deepEqual(components('p'), ['x', 'y', 'z']);
+});
+
+test('两种语言都在行注释和块注释中抑制补全，离开注释后恢复', () => {
+    const body = ['float4 v;', '// v.', '/* block', '    flo', '*/ flo'];
+    for (const language of ['hlsl', 'shaderlab']) {
+        const text = (language === 'hlsl' ? body : ['Shader "x" {', 'HLSLPROGRAM', ...body, 'ENDHLSL', '}'])
+            .join('\n');
+        for (const [line, word] of [['// v.', 'v.'], ['    flo', 'flo']]) {
+            const { items } = completeAfter(text, line, word, language);
+            assert.equal(items?.length ?? 0, 0);
+        }
+        const { items } = completeAfter(text, '*/ flo', 'flo', language);
+        assert.ok(items.some(item => item.label === 'float'));
+    }
+});

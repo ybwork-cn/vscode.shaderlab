@@ -12,7 +12,8 @@ import * as path from 'node:path';
 const require = createRequire(import.meta.url);
 const { TextDocument } = require('vscode-languageserver-textdocument');
 const { parseIncludes, pathToFileUri, initSymbolCache } = require('../dist/server/shared.SymbolCache.js');
-const { provideHover } = require('../dist/server/shared.Providers.js');
+const { provideHover, provideDefinition } = require('../dist/server/shared.Providers.js');
+const { buildDocumentSymbols } = require('../dist/server/shaderlab.DocumentSymbolProvider.js');
 const { buildHlslDocumentSymbols } = require('../dist/server/hlsl.DocumentSymbolProvider.js');
 
 /** 无工作区的上下文，只测解析逻辑 */
@@ -175,6 +176,49 @@ test('循环 include 中可找到已声明的符号，缺失符号只查询每�
         assert.ok(reads.size > 0);
         assert.ok([...reads.values()].every(count => count === 1));
         assert.equal(cache.queryExportedSymbolRecursion(context, symbol => symbol.name === 'UnknownName', token), null);
+    }
+    finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('定义跳转只沿当前 Pass 和外层共享代码段的 include 查找', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inc-pass-'));
+    const token = { isCancellationRequested: false };
+    try {
+        const docs = new Map();
+        const addHeader = (name, text) => {
+            const file = path.join(dir, name);
+            fs.writeFileSync(file, text);
+            const uri = pathToFileUri(file);
+            docs.set(uri, TextDocument.create(uri, 'hlsl', 1, text));
+            return uri;
+        };
+        const privateUri = addHeader('private.hlsl', 'float PrivateValue;\n');
+        addHeader('shared.hlsl', '#include "nested.hlsl"\n');
+        const nestedUri = addHeader('nested.hlsl', 'float SharedValue;\n');
+        const lines = [
+            'Shader "x" {', 'HLSLINCLUDE', '#include "shared.hlsl"', 'ENDHLSL', 'SubShader {',
+            'Pass {', 'HLSLPROGRAM', '#include "private.hlsl"',
+            'float First() { return PrivateValue; }', 'ENDHLSL', '}',
+            'Pass {', 'HLSLPROGRAM', 'float Second() { return PrivateValue + SharedValue; }',
+            'ENDHLSL', '}', '}', '}',
+        ];
+        const doc = TextDocument.create(pathToFileUri(path.join(dir, 'main.shader')), 'shaderlab', 1, lines.join('\n'));
+        const context = {
+            workspaceFolders: [],
+            getDocument: uri => docs.get(uri) ?? null,
+            getDocumentSymbols: d => d.languageId === 'shaderlab'
+                ? buildDocumentSymbols(d, token)
+                : buildHlslDocumentSymbols(d, token),
+        };
+        initSymbolCache(context);
+        const targets = (line, word) => provideDefinition(context, doc, {
+            line, character: lines[line].indexOf(word),
+        }, token).map(result => result.uri);
+        assert.deepEqual(targets(8, 'PrivateValue'), [privateUri]);
+        assert.deepEqual(targets(13, 'PrivateValue'), []);
+        assert.deepEqual(targets(13, 'SharedValue'), [nestedUri]);
     }
     finally {
         fs.rmSync(dir, { recursive: true, force: true });

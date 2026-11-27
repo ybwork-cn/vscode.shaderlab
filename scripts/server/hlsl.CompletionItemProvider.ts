@@ -32,7 +32,7 @@ import {
     readMemberAccessVariable,
     findVariableType,
     readVectorComponentCount,
-    isInsideLineComment,
+    isInsideComment,
 } from './shared.CompletionUtils.js';
 
 /**
@@ -289,6 +289,8 @@ const provideHlslCompletion = (
 ): CompletionItem[] | null => {
     const lineText = textUtils.lineText(document, position.line);
     const linePrefix = lineText.substring(0, position.character);
+    if (isInsideComment(document, position) || isInsideIncludeDirective(linePrefix))
+        return null;
 
     // 1. 成员访问 `.`
     // triggerCharacter 为 '.' 时光标刚在点之后，行前缀中已包含该点
@@ -323,11 +325,6 @@ const provideHlslCompletion = (
         return semanticItems;
     }
 
-    // 3. #include 与注释中不补全
-    if (isInsideIncludeDirective(linePrefix))
-        return null;
-    if (isInsideLineComment(linePrefix) || linePrefix.includes('/*'))
-        return null;
 
     // 4. 通用补全
     const items: CompletionItem[] = [];

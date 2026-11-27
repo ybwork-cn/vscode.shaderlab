@@ -139,33 +139,63 @@ const resolveDeclaredType = (tokens: readonly Token[], nameIndex: number): strin
     return typeToken.text;
 };
 
-/**
- * 推断变量的类型名
- *
- * 通过 token 扫描找到变量名最后一次声明位置，再回溯解析其类型名。
- */
+type VariableScope = { boundary: '{' | '(' | null; type: string | null; functionParams?: boolean };
+
+/** 参数只传入对应函数体，函数原型以及普通表达式中的括号不会泄漏声明。 */
+const findFunctionBody = (tokens: readonly Token[], close: number): number => {
+    const next = close + 1;
+    if (tokens[next]?.text === ':')
+        return tokens[next + 2]?.text === '{' ? next + 2 : -1;
+    return tokens[next]?.text === '{' ? next : -1;
+};
+
+/** 只使用光标位置仍然可见的声明，保留外层声明和最近的遮蔽关系。 */
 const findVariableType = (document: TextDocument, variableName: string, position: Position): string | null => {
-    const textBefore = document.getText({
-        start: { line: 0, character: 0 },
-        end: position,
-    });
-    const tokens = tokenize(normalizeNewlines(textBefore)).filter(t => t.kind !== 'eof');
+    const textBefore = document.getText({ start: { line: 0, character: 0 }, end: position });
+    const tokens = tokenize(normalizeNewlines(textBefore)).filter(t => t.kind !== 'eof' && t.kind !== 'comment');
+    const scopes: VariableScope[] = [{ boundary: null, type: null }];
+    const parameterTypes = new Map<number, string>();
 
-    let lastType: string | null = null;
-
-    for (let index = 1; index < tokens.length; index++) {
-        const current = tokens[index];
-        if (current.kind !== 'identifier' || current.text !== variableName)
+    for (const [index, current] of tokens.entries()) {
+        const scope = scopes[scopes.length - 1];
+        if (current.kind === 'punct') {
+            updateVariableScopes(tokens, scopes, parameterTypes, index);
             continue;
-        if (!isDeclarationAt(tokens, index))
-            continue;
-
-        const resolved = resolveDeclaredType(tokens, index);
-        if (resolved)
-            lastType = resolved;
+        }
+        if (current.text === variableName && isDeclarationAt(tokens, index))
+            scope.type = resolveDeclaredType(tokens, index) ?? scope.type;
     }
 
-    return lastType;
+    return scopes.reverse().find(scope => scope.type !== null)?.type ?? null;
+};
+
+const updateVariableScopes = (
+    tokens: readonly Token[], scopes: VariableScope[], parameterTypes: Map<number, string>, index: number
+): void => {
+    const scope = scopes[scopes.length - 1];
+    switch (tokens[index].text) {
+        case '{':
+            scopes.push({ boundary: '{', type: parameterTypes.get(index) ?? null });
+            return;
+        case '(':
+            scopes.push({ boundary: '(', type: null, functionParams:
+                tokens[index - 1]?.kind === 'identifier' && tokens[index - 2]?.kind === 'identifier' });
+            return;
+        case '}':
+            if (scope.boundary === '{')
+                scopes.pop();
+            return;
+        case ')': {
+            if (scope.boundary !== '(')
+                return;
+            scopes.pop();
+            if (scope.functionParams && scope.type !== null) {
+                const body = findFunctionBody(tokens, index);
+                if (body >= 0)
+                    parameterTypes.set(body, scope.type);
+            }
+        }
+    }
 };
 
 /**
@@ -187,15 +217,13 @@ const readVectorComponentCount = (typeName: string): number => {
     return swizzleVectorBases.has(base) ? Number(last) : 0;
 };
 
-/**
- * 判断行前缀是否进入行注释（`//`）
- */
-const isInsideLineComment = (linePrefix: string): boolean => {
-    for (let index = 0; index + 1 < linePrefix.length; index++) {
-        if (linePrefix[index] === '/' && linePrefix[index + 1] === '/')
-            return true;
-    }
-    return false;
+/** 用同一词法规则识别跨行注释，已闭合的块注释不影响后续代码。 */
+const isInsideComment = (document: TextDocument, position: Position): boolean => {
+    const text = normalizeNewlines(document.getText({ start: { line: 0, character: 0 }, end: position }));
+    const tokens = tokenize(text);
+    const last = tokens[tokens.length - 2];
+    return last?.kind === 'comment' && last.end === text.length &&
+        (last.text.startsWith('//') || last.text.indexOf('*/', 2) < 0);
 };
 
 export {
@@ -203,6 +231,6 @@ export {
     findVariableType,
     isDeclarationAt,
     readVectorComponentCount,
-    isInsideLineComment,
+    isInsideComment,
     declarationModifiers,
 };

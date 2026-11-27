@@ -69,13 +69,22 @@ const codeBlockDefinitions: readonly {
  */
 const isShaderLab = (languageId: string): boolean => languageId === 'shaderlab';
 
+const findEndToken = (tokens: readonly Token[], from: number, keyword: string): Token | undefined => {
+    for (let index = from; index < tokens.length; index++) {
+        const token = tokens[index];
+        if (token.kind === 'identifier' && token.text === keyword)
+            return token;
+    }
+    return undefined;
+};
+
 /**
  * 解析文档中所有嵌入代码段
  *
  * 基于词法 token 识别起止标记：标记必然是独立标识符 token，
  * 因此不会误匹配字符串或注释中出现的同名文本。
  */
-const parseCodeBlocks = (document: TextDocument, languageId: string): CodeBlock[] => {
+const parseCodeBlocks = (document: TextDocument, languageId: string, allowOpen = false): CodeBlock[] => {
     if (!isShaderLab(languageId))
         return [];
 
@@ -93,24 +102,17 @@ const parseCodeBlocks = (document: TextDocument, languageId: string): CodeBlock[
         if (!definition)
             continue;
 
-        // 向下查找配对的结束标记
-        let endToken: Token | null = null;
-        for (let next = index + 1; next < tokens.length; next++) {
-            if (tokens[next].kind === 'identifier' && tokens[next].text === definition.endKeyword) {
-                endToken = tokens[next];
-                break;
-            }
-        }
-        if (!endToken)
+        const endToken = findEndToken(tokens, index + 1, definition.endKeyword);
+        if (!endToken && !allowOpen)
             continue;
 
         const startKeywordStart = token.start;
         const startKeywordEnd = token.end;
-        const endKeywordStart = endToken.start;
-        const endKeywordEnd = endToken.end;
+        const endKeywordStart = endToken?.start ?? text.length;
+        const endKeywordEnd = endToken?.end ?? text.length;
 
         const startLineEnd = text.indexOf('\n', startKeywordStart);
-        const endLineStart = text.lastIndexOf('\n', endKeywordStart - 1) + 1;
+        const endLineStart = endToken ? text.lastIndexOf('\n', endKeywordStart - 1) + 1 : text.length;
 
         // 代码体：起始标记所在行末尾的换行之后，到结束标记所在行开头之前
         const bodyStartOffset = startLineEnd === -1 ? text.length : startLineEnd + 1;
