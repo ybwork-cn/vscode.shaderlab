@@ -89,6 +89,18 @@ const findBlockBoundary = (tokens: readonly Token[], from: number, keyword: stri
     }
     return undefined;
 };
+
+/** 同行结束标记前的代码属于代码体，独立标记行的缩进则不属于代码体。 */
+const getBodyOffsets = (text: string, start: Token, boundary: Token | undefined, closed: boolean) => {
+    const boundaryOffset = boundary?.start ?? text.length;
+    const endLineStart = boundary ? text.lastIndexOf('\n', boundaryOffset - 1) + 1 : text.length;
+    const inlineEnd = closed && text.slice(endLineStart, boundaryOffset).trim().length > 0;
+    const bodyEndOffset = inlineEnd ? boundaryOffset : endLineStart;
+    const newline = text.indexOf('\n', start.end);
+    const nextLine = newline === -1 ? text.length : newline + 1;
+    const bodyStartOffset = nextLine <= bodyEndOffset ? nextLine : Math.min(start.end, bodyEndOffset);
+    return { bodyStartOffset, bodyEndOffset };
+};
 /**
  * 解析文档中所有嵌入代码段
  *
@@ -123,11 +135,7 @@ const parseCodeBlocks = (document: TextDocument, languageId: string, allowOpen =
         const endKeywordStart = boundary?.start ?? text.length;
         const endKeywordEnd = closed && boundary ? boundary.end : endKeywordStart;
 
-        const startLineEnd = text.indexOf('\n', startKeywordStart);
-        const endLineStart = boundary ? text.lastIndexOf('\n', endKeywordStart - 1) + 1 : text.length;
-        // 代码体：起始标记所在行末尾的换行之后，到结束标记所在行开头之前
-        const bodyStartOffset = startLineEnd === -1 ? text.length : startLineEnd + 1;
-        const bodyEndOffset = endLineStart;
+        const { bodyStartOffset, bodyEndOffset } = getBodyOffsets(text, token, boundary, closed);
 
         blocks.push({
             startKeyword: definition.startKeyword,

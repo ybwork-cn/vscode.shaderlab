@@ -283,3 +283,14 @@ test('缺失 ENDHLSL 时识别与 Pass 开括号同行的下一段', () => {
     assert.equal(blocks[0].bodyRange.end.line, 6);
     assert.match(blocks[1].bodyText, /float second;/);
 });
+
+test('同行 ENDHLSL 前的函数仍出现在文档符号中', () => {
+    const text = ['Shader "x" {', 'SubShader {', 'Pass { HLSLPROGRAM',
+        '    float F() { return 0; } ENDHLSL', '}', '}', '}'].join('\r\n');
+    const doc = TextDocument.create('file:///inline-end.shader', 'shaderlab', 1, text);
+    const [block] = parseCodeBlocks(doc, 'shaderlab');
+    assert.equal(doc.getText(block.bodyRange), '    float F() { return 0; } ');
+    const fn = find(buildDocumentSymbols(doc, noCancel), 'F');
+    assert.ok(fn);
+    assert.equal(doc.getText(fn.selectionRange), 'F');
+});

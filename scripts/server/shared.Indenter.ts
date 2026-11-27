@@ -47,27 +47,47 @@ const conditionalStartDirectives = new Set(['if', 'ifdef', 'ifndef']);
 /** 条件编译分支切换指令 */
 const conditionalElseDirectives = new Set(['else', 'elif']);
 
-/**
- * 预处理指令的层级调整
- * - `#if` / `#ifdef` / `#ifndef` 之后 +1
- * - `#else` / `#elif` 之前 -1，之后 +1
- * - `#endif` 之前 -1
- */
-const getPreprocessorEffect = (line: OutputLine): { before: number; after: number } => {
-    const first = line.tokens[0];
-    if (!first || first.kind !== 'preprocessor')
-        return { before: 0, after: 0 };
+type IndentDepth = { braces: number; parens: number };
+type ConditionalFrame = { entry: IndentDepth; ends: IndentDepth[]; hasElse: boolean };
 
-    const directive = readDirectiveName(first.text);
+/** 每个分支从相同深度开始，只把所有路径一致的深度传到 #endif 之后。 */
+class ConditionalIndent {
+    private readonly frames: ConditionalFrame[] = [];
 
-    if (conditionalStartDirectives.has(directive))
-        return { before: 0, after: 1 };
-    if (conditionalElseDirectives.has(directive))
-        return { before: -1, after: 1 };
-    if (directive === 'endif')
-        return { before: -1, after: 0 };
-    return { before: 0, after: 0 };
-};
+    get level(): number { return this.frames.length; }
+
+    advance(directive: string, depth: IndentDepth): { depth: IndentDepth; level: number } | undefined {
+        if (conditionalStartDirectives.has(directive)) {
+            const level = depth.braces + this.level;
+            this.frames.push({ entry: depth, ends: [], hasElse: false });
+            return { depth, level };
+        }
+
+        const frame = this.frames[this.level - 1];
+        if (!frame)
+            return undefined;
+        const level = frame.entry.braces + this.level - 1;
+        if (conditionalElseDirectives.has(directive)) {
+            frame.ends.push(depth);
+            frame.hasElse ||= directive === 'else';
+            return { depth: frame.entry, level };
+        }
+        if (directive !== 'endif')
+            return undefined;
+
+        this.frames.pop();
+        frame.ends.push(depth);
+        if (!frame.hasElse)
+            frame.ends.push(frame.entry);
+        return {
+            depth: {
+                braces: frame.ends.every(end => end.braces === depth.braces) ? depth.braces : frame.entry.braces,
+                parens: frame.ends.every(end => end.parens === depth.parens) ? depth.parens : frame.entry.parens,
+            },
+            level,
+        };
+    }
+}
 
 /**
  * 渲染单个逻辑行（含缩进与行尾注释对齐）
@@ -104,27 +124,18 @@ interface LineMetrics {
     closesParen: number;
     startsWithCloseBrace: boolean;
     startsWithCloseParen: boolean;
-    isInlineEmptyBlock: boolean;
 }
 
-/**
- * 统计一行内的括号结构与起始符号
- */
+/** 统计一行内的括号结构与起始符号。 */
 const measureLine = (line: OutputLine): LineMetrics => {
-    const opens = countOpenBraces(line);
-    const closes = countCloseBraces(line);
     const first = line.tokens[0]?.text;
-    const last = line.tokens[line.tokens.length - 1]?.text;
-
     return {
-        opens,
-        closes,
+        opens: countOpenBraces(line),
+        closes: countCloseBraces(line),
         opensParen: countOpenParens(line),
         closesParen: countCloseParens(line),
         startsWithCloseBrace: first === '}',
         startsWithCloseParen: first === ')',
-        // `{ }` 同行空块：净变化为 0，且按当前层级输出
-        isInlineEmptyBlock: opens === 1 && closes === 1 && first === '{' && last === '}',
     };
 };
 
@@ -149,34 +160,26 @@ const computeRenderLevel = (level: number, parenDepth: number, metrics: LineMetr
  */
 const renderLogicalLines = (lines: readonly OutputLine[], tabSize: number, insertSpaces: boolean): string[] => {
     const output: string[] = [];
-    let level = 0;
-    /** 未闭合圆括号的层数，用于多行签名/参数列表的续行缩进 */
-    let parenDepth = 0;
+    const branches = new ConditionalIndent();
+    let depth = { braces: 0, parens: 0 };
 
-    for (let index = 0; index < lines.length; index++) {
-        const line = lines[index];
-        const preprocessor = getPreprocessorEffect(line);
-
-        // 预处理指令的层级回退先于花括号处理
-        if (preprocessor.before !== 0)
-            level += preprocessor.before;
+    for (const line of lines) {
+        const directive = line.tokens[0]?.kind === 'preprocessor' ? readDirectiveName(line.tokens[0].text) : '';
+        const conditionalLevel = branches.level;
+        const directiveLevel = branches.advance(directive, depth);
+        if (directiveLevel) {
+            output.push(renderOutputLine(line, directiveLevel.level, tabSize, insertSpaces));
+            depth = directiveLevel.depth;
+            continue;
+        }
 
         const metrics = measureLine(line);
-        const renderLevel = computeRenderLevel(level, parenDepth, metrics);
-
+        const renderLevel = computeRenderLevel(depth.braces + conditionalLevel, depth.parens, metrics);
         output.push(renderOutputLine(line, renderLevel, tabSize, insertSpaces));
-
-        // 用本行净变化更新层级，避免重复配平
-        if (!metrics.isInlineEmptyBlock)
-            level += metrics.opens - metrics.closes;
-
-        parenDepth = Math.max(0, parenDepth + metrics.opensParen - metrics.closesParen);
-
-        if (preprocessor.after !== 0)
-            level += preprocessor.after;
-
-        if (level < 0)
-            level = 0;
+        depth = {
+            braces: depth.braces + metrics.opens - metrics.closes,
+            parens: Math.max(0, depth.parens + metrics.opensParen - metrics.closesParen),
+        };
     }
 
     return output;
@@ -185,5 +188,4 @@ const renderLogicalLines = (lines: readonly OutputLine[], tabSize: number, inser
 export {
     renderLogicalLines,
     renderOutputLine,
-    getPreprocessorEffect,
 };

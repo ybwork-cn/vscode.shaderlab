@@ -205,3 +205,13 @@ test('格式化保留多行宏的续行和宏体', () => {
     const input = `${macro}\nfloat v=0;\n`;
     assert.equal(format(input, 'hlsl'), `${macro}\nfloat v = 0;\n`);
 });
+
+test('条件编译分支分别缩进，共用括号只计一次', () => {
+    const input = ['float F() {', '#if FAST', 'if (true) {', '#elif OTHER', 'if (true) {',
+        '#else', 'if (false) {', '#endif', 'return 1;', '}', '}', 'float X;', ''].join('\n');
+    const expected = ['float F() {', '    #if FAST', '        if (true) {', '    #elif OTHER',
+        '        if (true) {', '    #else', '        if (false) {', '    #endif',
+        '        return 1;', '    }', '}', 'float X;', ''].join('\n');
+    assert.equal(format(input, 'hlsl'), expected);
+    assert.equal(format(expected, 'hlsl'), expected);
+});

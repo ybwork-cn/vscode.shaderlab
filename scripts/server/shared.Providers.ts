@@ -27,6 +27,7 @@ import {
     isInsideComment,
 } from './shared.CompletionUtils.js';
 import { getBuiltinFunctionHover } from '../hlsl.Builtins.js';
+import { readCallTypes, matchesParameterTypes } from './shared.OverloadHover.js';
 
 /**
  * 去掉块注释行上的装饰符（块注释起止符号与行首星号）并修剪空白
@@ -287,15 +288,51 @@ const provideHover = (
     // 3. 同文件内由内向外查找（局部变量、函数参数、结构体字段等）
     // findSymbolRecursion 只查询导出符号，查不到函数体内的局部声明
     const localSymbol = findSymbolInStack(document, word, position, cached.getSymbolStack(position));
-    if (localSymbol)
-        return buildSymbolHover(context, document, localSymbol);
+    const found = localSymbol ?? cached.findSymbolRecursion(context, word, token, position);
+    if (!found)
+        return null;
+    if (isFunctionSymbol(found.symbol))
+        return buildOverloadHover(context, document, token, position, found);
+    return buildSymbolHover(context, document, found);
+};
 
-    // 4. include 链中的符号定义
-    const found = cached.findSymbolRecursion(context, word, token, position);
-    if (found)
+const isFunctionSymbol = (symbol: DocumentSymbol): boolean =>
+    symbol.kind === SymbolKind.Method || symbol.kind === SymbolKind.Function;
+
+/** 只在唯一精确匹配时显示单个重载，无法消歧时列出候选签名。 */
+const buildOverloadHover = (
+    context: ServerContext, document: TextDocument, token: CancellationToken,
+    position: Position, found: SymbolLocation
+): Hover => {
+    const wordRange = textUtils.wordRangeAt(document, position);
+    const cached = getSymbolCache()?.getCachedDocument(document);
+    if (!wordRange || !cached)
         return buildSymbolHover(context, document, found);
 
-    return null;
+    const matchesName = (symbol: DocumentSymbol) => symbol.name === found.symbol.name && isFunctionSymbol(symbol);
+    const candidates: SymbolLocation[] = [];
+    for (const symbol of cached.getVisibleExports(position).filter(matchesName))
+        candidates.push({ uri: document.uri, symbol });
+    cached.foreachIncludeRecursion(context, token, target => {
+        for (const symbol of target.queryExportedSymbols(matchesName))
+            candidates.push({ uri: target.uri, symbol });
+        return true;
+    }, position);
+    if (candidates.length < 2 || !candidates.some(candidate => candidate.symbol === found.symbol))
+        return buildSymbolHover(context, document, found);
+
+    const types = readCallTypes(document, wordRange.end);
+    const withDocuments = candidates.flatMap(candidate => {
+        const source = candidate.uri === document.uri ? document : context.getDocument(candidate.uri);
+        return source ? [{ candidate, source }] : [];
+    });
+    if (types && withDocuments.length === candidates.length) {
+        const exact = withDocuments.filter(({ candidate, source }) => matchesParameterTypes(source, candidate.symbol, types));
+        if (exact.length === 1)
+            return buildSymbolHover(context, document, exact[0].candidate);
+    }
+    const signatures = withDocuments.map(({ candidate, source }) => getDefinitionText(source, candidate.symbol));
+    return buildHover([...new Set(signatures)].join('\n'), document.languageId === 'cg' ? 'cg' : 'hlsl');
 };
 
 /**

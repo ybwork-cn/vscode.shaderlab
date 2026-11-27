@@ -312,3 +312,16 @@ test('定义和悬浮只命中当前块可见的同名变量', () => {
         assert.equal(hoverCode(provideHover(context, document, position, noToken)), `${type} v;`);
     }
 });
+
+test('函数悬浮优先展示实参类型唯一匹配的重载，未知实参保留候选', () => {
+    const text = ['float Pick(float v) { return v; }', 'float3 Pick(float3 v) { return v; }',
+        'float3 G(float3 x) { return Pick(x); }',
+        'float3 H(float3 x) { return Pick(x + x); }'].join('\r\n');
+    const doc = TextDocument.create('file:///overload-hover.hlsl', 'hlsl', 1, text);
+    documents.set(doc.uri, doc);
+    const hoverAt = line => provideHover(context, doc, locate(text, line, 'Pick('), noToken);
+    assert.equal(hoverCode(hoverAt('float3 G')), 'float3 Pick(float3 v)');
+    const fallback = hoverAt('float3 H').contents.value;
+    assert.match(fallback, /float Pick\(float v\)/);
+    assert.match(fallback, /float3 Pick\(float3 v\)/);
+});
