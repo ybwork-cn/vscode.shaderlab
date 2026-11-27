@@ -100,7 +100,7 @@ const provideDocumentFormattingEdits = (
     return [{ range: fullRange, newText }];
 };
 
-/** 选区为空白时沿用向前吸附规则，再纳入共享原文行的所有逻辑行。 */
+/** 只选择与选区相交的逻辑行，再纳入共享原文行的其他逻辑行。 */
 const findLogicalLineSpan = (
     document: TextDocument,
     sourceSpans: readonly SourceLineSpan[],
@@ -115,10 +115,8 @@ const findLogicalLineSpan = (
     const selEnd = Math.max(selStart, Math.min(range.end.line - Number(endsAtNextLine), lastLineIndex));
 
     let first = sourceSpans.findIndex(span => span.last >= selStart);
-    if (first < 0)
-        first = sourceSpans.length - 1;
-    else if (sourceSpans[first].first > selEnd)
-        first = Math.max(0, first - 1);
+    if (first < 0 || sourceSpans[first].first > selEnd)
+        return null;
 
     let last = first;
     while (first > 0 && sourceSpans[first - 1].last >= sourceSpans[first].first)

@@ -11,7 +11,8 @@ import * as path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const { TextDocument } = require('vscode-languageserver-textdocument');
-const { parseIncludes, pathToFileUri, initSymbolCache } = require('../dist/server/shared.SymbolCache.js');
+const { parseIncludes, pathToFileUri, fileUriToPath, buildDocumentLinks, initSymbolCache } =
+    require('../dist/server/shared.SymbolCache.js');
 const { provideHover, provideDefinition } = require('../dist/server/shared.Providers.js');
 const { buildDocumentSymbols } = require('../dist/server/shaderlab.DocumentSymbolProvider.js');
 const { buildHlslDocumentSymbols } = require('../dist/server/hlsl.DocumentSymbolProvider.js');
@@ -219,6 +220,39 @@ test('定义跳转只沿当前 Pass 和外层共享代码段的 include 查找',
         assert.deepEqual(targets(8, 'PrivateValue'), [privateUri]);
         assert.deepEqual(targets(13, 'PrivateValue'), []);
         assert.deepEqual(targets(13, 'SharedValue'), [nestedUri]);
+    }
+    finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('含空格、百分号和井号的 include 支持链接及定义跳转', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shader uri-'));
+    try {
+        const filename = 'common %data#v.hlsl';
+        const target = path.join(dir, filename);
+        const header = 'float IncludedValue;\n';
+        fs.writeFileSync(target, header);
+        const text = `#include "${filename}"\nfloat F() { return IncludedValue; }\n`;
+        const doc = TextDocument.create(pathToFileUri(path.join(dir, 'main.hlsl')), 'hlsl', 1, text);
+        const token = { isCancellationRequested: false };
+        const context = {
+            workspaceFolders: [],
+            getDocument(uri) {
+                const filePath = fileUriToPath(uri);
+                if (filePath !== target)
+                    return null;
+                return TextDocument.create(uri, 'hlsl', 1, fs.readFileSync(filePath, 'utf8'));
+            },
+            getDocumentSymbols: document => buildHlslDocumentSymbols(document, token),
+        };
+        const [link] = buildDocumentLinks(context, doc);
+        assert.match(link.target, /common%20%25data%23v\.hlsl$/);
+        assert.equal(fileUriToPath(link.target), target);
+        assert.equal(doc.getText(link.range), filename);
+        initSymbolCache(context);
+        const position = doc.positionAt(text.indexOf('IncludedValue'));
+        assert.deepEqual(provideDefinition(context, doc, position, token).map(result => result.uri), [link.target]);
     }
     finally {
         fs.rmSync(dir, { recursive: true, force: true });

@@ -320,3 +320,15 @@ test('HLSLPROGRAM 同行的函数进入代码体和文档符号', () => {
     assert.equal(doc.getText(block.bodyRange), ' float F() { return 0; }\r\n');
     assert.equal(doc.getText(find(buildDocumentSymbols(doc, noCancel), 'F').selectionRange), 'F');
 });
+
+test('缺失 ENDHLSL 时保留下一 Pass 的同行起始标记与函数', () => {
+    const lines = ['Shader "x" {', 'SubShader {', 'Pass {', 'HLSLPROGRAM', 'float first;', '}',
+        'Pass { HLSLPROGRAM float Second() { return 0; }', 'ENDHLSL', '}', '}', '}'];
+    const doc = TextDocument.create('file:///inline-pass-body.shader', 'shaderlab', 1, lines.join('\n'));
+    const blocks = parseCodeBlocks(doc, 'shaderlab');
+    assert.deepEqual(blocks.map(block => [block.startLine, block.endLine]), [[6, 7]]);
+    assert.match(blocks[0].bodyText, /^ float Second\(/);
+    assert.deepEqual(parseCodeBlocks(doc, 'shaderlab', true).map(block => block.startLine), [3, 6]);
+    const fn = find(buildDocumentSymbols(doc, noCancel), 'Second');
+    assert.equal(fn.selectionRange.start.line, 6);
+});

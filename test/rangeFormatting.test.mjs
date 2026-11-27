@@ -179,27 +179,12 @@ test('零宽选区有合理结果', () => {
     assert.equal(edits[0].range.start.line, 4);
 });
 
-test('选中纯空行时向前吸附', () => {
-    const text = `Shader "x"
-{
-    Properties
-    {
-
-        _C("c", 2D) = "white"{ }
+test('格式化纯空白选区不会改写相邻的代码行', () => {
+    const doc = makeDoc('float v=0;\r\n \t\r\nfloat w=1;\r\n', 'hlsl');
+    const start = { line: 1, character: 0 };
+    for (const end of [{ line: 2, character: 0 }, { line: 1, character: 2 }, start]) {
+        assert.deepEqual(provideRangeFormattingEdits(doc, { start, end }, options, noToken), []);
     }
-}
-`;
-    const doc = makeDoc(text);
-    const edits = provideRangeFormattingEdits(
-        doc,
-        { start: { line: 5, character: 0 }, end: { line: 5, character: 0 } },
-        options,
-        noToken
-    );
-    // 第 5 行是空行，应吸附到有内容的逻辑行
-    assert.ok(edits.length > 0);
-    assert.ok(edits[0].range.start.line <= 6);
-    assert.ok(edits[0].newText.includes('_C("c", 2D) = "white" {}'), edits[0].newText);
 });
 
 test('对已格式化文档再次区间格式化保持稳定', () => {

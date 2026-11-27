@@ -1,5 +1,6 @@
 import * as path from 'path';
 import * as fs from 'fs';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { tokenize, Token } from './shared.Tokenizer.js';
 import { normalizedDocument } from './shared.TextUtils.js';
 import {
@@ -104,9 +105,7 @@ const resolveIncludePath = (
         return relativePath;
 
     for (const folder of context.workspaceFolders) {
-        const folderPath = folder.uri.startsWith('file://')
-            ? decodeURIComponent(folder.uri.replace(/^file:\/\/\/?/, ''))
-            : folder.uri;
+        const folderPath = fileUriToPath(folder.uri);
 
         const workspacePath = path.join(folderPath, includePath);
         if (fs.existsSync(workspacePath))
@@ -484,21 +483,20 @@ class SymbolCache {
     }
 }
 
-/**
- * 文件路径转 file URI
- */
-const pathToFileUri = (fsPath: string): string => {
-    const normalized = fsPath.replace(/\\/g, '/');
-    return normalized.startsWith('/')
-        ? `file://${normalized}`
-        : `file:///${normalized}`;
-};
+/** 文件路径转 file URI，保留路径中的空格和保留字符。 */
+const pathToFileUri = (fsPath: string): string => pathToFileURL(fsPath).href;
 
-/**
- * file URI 转文件路径
- */
-const fileUriToPath = (uri: string): string =>
-    decodeURIComponent(uri.replace(process.platform === 'win32' ? /^file:\/\/\/?/ : /^file:\/\//, ''));
+/** file URI 转文件路径，同时接受无盘符的本地文档标识。 */
+const fileUriToPath = (uri: string): string => {
+    if (!uri.startsWith('file:'))
+        return uri;
+
+    const url = new URL(uri);
+    if (process.platform === 'win32' && !url.hostname && !/^\/[a-z](?::|%3a)\//i.test(url.pathname))
+        return decodeURIComponent(url.pathname);
+
+    return fileURLToPath(url);
+};
 
 let symbolCache: SymbolCache | null = null;
 

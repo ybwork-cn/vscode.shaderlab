@@ -79,12 +79,12 @@ const findBlockBoundary = (tokens: readonly Token[], from: number, keyword: stri
         if (token.text === keyword)
             return token;
 
-        // 支持独立标记以及与 Pass 开括号同一行的标记。
-        const previous = tokens[index - 1];
-        const opensPass = previous?.text === '{' && tokens[index - 2]?.text === 'Pass';
+        // Pass 开括号后的标记可以直接跟代码，独立标记则仍按行识别。
+        if (!startKeywords.has(token.text))
+            continue;
+        const opensPass = tokens[index - 1]?.text === '{' && tokens[index - 2]?.text === 'Pass';
         const next = tokens[index + 1];
-        if (startKeywords.has(token.text) && (token.newlineBefore || opensPass) &&
-            (!next || next.newlineBefore || next.kind === 'comment'))
+        if (opensPass || (token.newlineBefore && (!next || next.newlineBefore || next.kind === 'comment')))
             return token;
     }
     return undefined;
