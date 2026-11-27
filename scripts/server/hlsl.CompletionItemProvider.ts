@@ -169,7 +169,8 @@ const provideStructFieldCompletion = (
     const structSymbol = cached.queryExportedSymbolRecursion(
         context,
         sym => sym.kind === SymbolKind.Struct && sym.name === typeName,
-        token
+        token,
+        position
     );
     if (!structSymbol)
         return [];

@@ -198,3 +198,10 @@ test('取消时返回 null', () => {
     const doc = TextDocument.create('file:///t.shader', 'shaderlab', 1, 'Shader "x"\n{\n}\n');
     assert.equal(formatDocument(doc, 4, { isCancellationRequested: true }), null);
 });
+
+test('格式化保留多行宏的续行和宏体', () => {
+    const slash = '\\';
+    const macro = [`#define INIT(x) ${slash}`, `    x = 0; ${slash}`, '    x += 1'].join('\n');
+    const input = `${macro}\nfloat v=0;\n`;
+    assert.equal(format(input, 'hlsl'), `${macro}\nfloat v = 0;\n`);
+});

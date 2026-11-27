@@ -124,11 +124,14 @@ const tokenize = (text: string): Token[] => {
             continue;
         }
 
-        // 预处理指令：行首（忽略空白）的 #
+        // 把反斜杠续行保留在同一 token 内，格式化不会拆开宏体。
         if (ch === '#') {
             const start = index;
-            while (index < text.length && text[index] !== '\n')
+            while (index < text.length) {
+                if (text[index] === '\n' && text[index - 1] !== '\\')
+                    break;
                 index++;
+            }
             push('preprocessor', start, index, newlineCount > 1 ? newlineCount - 1 : 0);
             continue;
         }

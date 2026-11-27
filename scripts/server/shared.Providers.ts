@@ -289,7 +289,7 @@ const provideHover = (
         return buildSymbolHover(context, document, localSymbol);
 
     // 4. include 链中的符号定义
-    const found = cached.findSymbolRecursion(context, word, token);
+    const found = cached.findSymbolRecursion(context, word, token, position);
     if (found)
         return buildSymbolHover(context, document, found);
 
@@ -349,7 +349,7 @@ const provideDefinition = (
         results.push({ uri: local.uri, range: local.symbol.selectionRange });
     }
     else {
-        const ownSymbols = cached.queryExportedSymbols(symbol => symbol.name === word);
+        const ownSymbols = cached.getVisibleExports(position).filter(symbol => symbol.name === word);
         for (const symbol of ownSymbols)
             results.push({ uri: document.uri, range: symbol.selectionRange });
     }
@@ -365,41 +365,33 @@ const provideDefinition = (
     return results;
 };
 
-/**
- * 提供补全（结构体成员访问 `v.`）
- *
- * @returns 成员补全列表；光标位于代码段内的非成员访问位置时返回 null，
- *          由调用方交给 HLSL 补全处理（类型、关键字、内建函数）
- */
+/** 代码段内未命中结构体字段时，交给 HLSL 补全处理。 */
 const provideCompletion = (
     document: TextDocument,
     position: Position
 ): CompletionItem[] | null => {
+    const blocks = parseCodeBlocks(document, document.languageId);
+    if (!findCodeBlockAt(blocks, position))
+        return [];
+
     const linePrefix = textUtils.lineText(document, position.line).substring(0, position.character);
-
-    // 识别 `.` 成员访问，取被访问的变量名
     const variableName = readMemberAccessVariable(linePrefix);
-    if (!variableName) {
-        // 非成员访问：代码段内交给 HLSL 补全，控制段（Properties/Tags 等）不做补全
-        const blocks = parseCodeBlocks(document, document.languageId);
-        return findCodeBlockAt(blocks, position) ? null : [];
-    }
+    if (!variableName)
+        return null;
 
-    // 按 token 推断变量类型（可正确处理 `float4 a, b;`）
     const typeName = findVariableType(document, variableName, position);
-    if (!typeName)
-        return [];
-
     const cache = getSymbolCache();
-    if (!cache)
-        return [];
+    if (!typeName || !cache)
+        return null;
 
     const cached = cache.getCachedDocument(document);
-    const target = cached.queryExportedSymbols(symbol => symbol.name === typeName)[0];
-    if (!target)
-        return [];
+    const target = cached.getVisibleExports(position).find(symbol =>
+        symbol.kind === SymbolKind.Struct && symbol.name === typeName);
+    const fields = target?.children;
+    if (!fields?.length)
+        return null;
 
-    return (target.children ?? []).map(field => ({
+    return fields.map(field => ({
         label: field.name,
         detail: field.detail,
         kind: CompletionItemKind.Field,

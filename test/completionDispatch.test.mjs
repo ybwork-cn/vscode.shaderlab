@@ -227,3 +227,11 @@ test('行注释内不提供补全', () => {
     assert.ok(!result.items || result.items.length === 0,
         `注释内不应补全，实际 ${result.items ? result.items.length : 0} 项`);
 });
+
+test('嵌入 HLSL 在结构体字段未命中时回退到向量分量补全', () => {
+    const text = ['Shader "x"', '{', 'HLSLPROGRAM', 'float4 value;', 'float F() {',
+        '    return value.', '}', 'ENDHLSL', '}'].join('\n');
+    const result = completeAfter(text, 'return value.', 'value.');
+    assert.equal(result.source, 'hlsl');
+    assert.deepEqual(result.items.slice(0, 4).map(item => item.label), ['x', 'y', 'z', 'w']);
+});

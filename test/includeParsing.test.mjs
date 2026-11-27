@@ -11,7 +11,9 @@ import * as path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const { TextDocument } = require('vscode-languageserver-textdocument');
-const { parseIncludes, pathToFileUri } = require('../dist/server/shared.SymbolCache.js');
+const { parseIncludes, pathToFileUri, initSymbolCache } = require('../dist/server/shared.SymbolCache.js');
+const { provideHover } = require('../dist/server/shared.Providers.js');
+const { buildHlslDocumentSymbols } = require('../dist/server/hlsl.DocumentSymbolProvider.js');
 
 /** 无工作区的上下文，只测解析逻辑 */
 const makeContext = (workspaceFolders = []) => ({
@@ -118,6 +120,61 @@ test('块注释内的 include 不产生可解析路径', () => {
             `块注释内的 include 不应出现，实际: ${result.map(i => i.includePath).join(',')}`);
         assert.ok(result.some(i => i.includePath === 'real.hlsl' && i.resolvedPath),
             '真实 include 应被解析到磁盘路径');
+    }
+    finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('CRLF 文档能够解析 include 并准确定位路径', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inc-crlf-'));
+    try {
+        const target = path.join(dir, 'common.hlsl');
+        fs.writeFileSync(target, 'float value;\n');
+        const text = ['// first', '// second', '// third', '#include "common.hlsl"', ''].join('\r\n');
+        const doc = TextDocument.create(pathToFileUri(path.join(dir, 'main.hlsl')), 'hlsl', 1, text);
+        const [include] = parseIncludes(makeContext(), doc);
+        assert.equal(include.resolvedPath, target);
+        assert.deepEqual(include.range.start, { line: 3, character: 10 });
+        assert.equal(doc.getText(include.range), 'common.hlsl');
+    }
+    finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('循环 include 中可找到已声明的符号，缺失符号只查询每个文档一次', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inc-cycle-'));
+    const token = { isCancellationRequested: false };
+    try {
+        const docs = new Map();
+        const add = (name, text) => {
+            const file = path.join(dir, name);
+            fs.writeFileSync(file, text);
+            const uri = pathToFileUri(file);
+            const doc = TextDocument.create(uri, 'hlsl', 1, text);
+            docs.set(uri, doc);
+            return doc;
+        };
+        const root = add('entry.hlsl', '#include "common.hlsl"\nfloat F() { return UnknownName; }\n');
+        add('common.hlsl', '#include "entry.hlsl"\nfloat KnownValue;\n');
+        const reads = new Map();
+        const context = {
+            workspaceFolders: [],
+            getDocument: uri => {
+                reads.set(uri, (reads.get(uri) ?? 0) + 1);
+                return docs.get(uri) ?? null;
+            },
+            getDocumentSymbols: doc => buildHlslDocumentSymbols(doc, token),
+        };
+        const cache = initSymbolCache(context).getCachedDocument(root);
+        const match = cache.findSymbolRecursion(context, 'KnownValue', token);
+        assert.equal(match?.symbol.name, 'KnownValue');
+        reads.clear();
+        assert.equal(provideHover(context, root, { line: 1, character: 21 }, token), null);
+        assert.ok(reads.size > 0);
+        assert.ok([...reads.values()].every(count => count === 1));
+        assert.equal(cache.queryExportedSymbolRecursion(context, symbol => symbol.name === 'UnknownName', token), null);
     }
     finally {
         fs.rmSync(dir, { recursive: true, force: true });

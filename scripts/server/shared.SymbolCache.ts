@@ -1,10 +1,12 @@
 import * as path from 'path';
 import * as fs from 'fs';
-import { tokenize, normalizeNewlines, Token } from './shared.Tokenizer.js';
+import { tokenize, Token } from './shared.Tokenizer.js';
+import { normalizedDocument } from './shared.TextUtils.js';
 import {
     DocumentSymbol,
     DocumentLink,
     Range,
+    Position,
     Location,
     CancellationToken,
     WorkspaceFolder,
@@ -125,21 +127,14 @@ const resolveIncludePath = (
  */
 const parseIncludes = (context: ServerContext, document: TextDocument): IncludeInfo[] => {
     const includes: IncludeInfo[] = [];
-    const text = document.getText();
-    const documentPath = document.uri.startsWith('file://')
-        ? decodeURIComponent(document.uri.replace(/^file:\/\/\/?/, ''))
-        : document.uri;
+    const source = normalizedDocument(document);
+    const text = source.getText();
+    const documentPath = fileUriToPath(document.uri);
 
-    // 用 token 定位 #include：预处理指令整行是单个 token，
-    // 因此注释里、字符串里的 `#include` 天然不会被匹配到。
-    const tokens = tokenize(normalizeNewlines(text));
-
+    // 指令文本和位置映射必须使用同一份归一化文档。
+    const tokens = tokenize(text);
     for (const token of tokens) {
-        if (token.kind !== 'preprocessor')
-            continue;
-        // 只要 include 指令，`#include_next` 之类不算
-        const directive = token.text.slice(1).trimStart();
-        if (!directive.startsWith('include'))
+        if (token.kind !== 'preprocessor' || !/^#\s*include(?!\w)/.test(token.text))
             continue;
 
         const include = readIncludePath(text, token);
@@ -148,8 +143,8 @@ const parseIncludes = (context: ServerContext, document: TextDocument): IncludeI
 
         includes.push({
             range: {
-                start: document.positionAt(include.pathStart),
-                end: document.positionAt(include.pathEnd),
+                start: source.positionAt(include.pathStart),
+                end: source.positionAt(include.pathEnd),
             },
             includePath: include.includePath,
             resolvedPath: resolveIncludePath(context, documentPath, include.includePath),
@@ -284,7 +279,7 @@ class CachedDocument {
     readonly exportedSymbols: readonly DocumentSymbol[];
     readonly includes: readonly IncludeInfo[];
 
-    constructor(context: ServerContext, document: TextDocument, symbols: readonly DocumentSymbol[]) {
+    constructor(context: ServerContext, document: TextDocument, private readonly symbols: readonly DocumentSymbol[]) {
         this.uri = document.uri;
         this.document = document;
         this.exportedSymbols = getExportedSymbols(document.languageId, symbols);
@@ -299,100 +294,103 @@ class CachedDocument {
         token: CancellationToken,
         func: (cached: CachedDocument) => boolean
     ): void {
-        const visited = new Set<string>();
+        const visitedPaths = new Set<string>();
+        const visitedUris = new Set([this.uri]);
+        const queue: CachedDocument[] = [this];
 
-        const traverse = (cachedDocument: CachedDocument): boolean => {
-            const includeDocuments: CachedDocument[] = [];
-            for (const include of cachedDocument.includes) {
+        for (let index = 0; index < queue.length; index++) {
+            for (const { resolvedPath } of queue[index].includes) {
                 if (token.isCancellationRequested)
-                    return false;
-                if (!include.resolvedPath || visited.has(include.resolvedPath))
+                    return;
+                if (!resolvedPath || visitedPaths.has(resolvedPath))
                     continue;
+                visitedPaths.add(resolvedPath);
 
-                visited.add(include.resolvedPath);
-                const targetCache = getSymbolCache()?.getCachedDocumentByPath(context, include.resolvedPath);
-                if (!targetCache)
+                const target = getSymbolCache()?.getCachedDocumentByPath(context, resolvedPath);
+                if (!target || visitedUris.has(target.uri))
                     continue;
-                if (!func(targetCache))
-                    return false;
-                includeDocuments.push(targetCache);
+                visitedUris.add(target.uri);
+                if (!func(target))
+                    return;
+                queue.push(target);
             }
-
-            for (const targetCache of includeDocuments) {
-                if (token.isCancellationRequested)
-                    return false;
-                if (!traverse(targetCache))
-                    return false;
-            }
-            return true;
-        };
-
-        traverse(this);
+        }
     }
 
-    /**
-     * 查找导出的符号（带缓存）
-     */
-    public findExportedSymbol(name: string): DocumentSymbol | null {
-        return this.exportedSymbols.find(sym => sym.name === name) ?? null;
+    /** 按光标所在代码段查询导出符号，并纳入当前层级可见的共享段。 */
+    public getVisibleExports(position: Position): readonly DocumentSymbol[] {
+        if (this.document.languageId !== 'shaderlab')
+            return this.exportedSymbols;
+
+        const stack: DocumentSymbol[] = [];
+        for (const root of this.symbols) {
+            if (getSymbolStack(root, position, stack))
+                break;
+        }
+        const blockIndex = stack.findIndex(symbol => codeBlockGroups.includes(symbol.name));
+        if (blockIndex < 0)
+            return [];
+
+        const block = stack[blockIndex];
+        const sharedBlockName = block.detail === 'cg' ? 'CGINCLUDE' : 'HLSLINCLUDE';
+        const visible = expandCBufferTBufferChildren(childrenOf(block));
+        for (let index = blockIndex - 1; index >= 0; index--) {
+            for (const sibling of childrenOf(stack[index])) {
+                if (sibling !== block && sibling.name === sharedBlockName)
+                    visible.push(...expandCBufferTBufferChildren(childrenOf(sibling)));
+            }
+        }
+        return visible;
     }
 
-    /**
-     * 递归查找符号（含 include 链）
-     */
-    public findSymbolRecursion(context: ServerContext, name: string, token: CancellationToken): SymbolLocation | null {
+    /** 查找当前作用域或 include 链内首个匹配的导出符号。 */
+    private findExportRecursion(
+        context: ServerContext,
+        predicate: (symbol: DocumentSymbol) => boolean,
+        token: CancellationToken,
+        position?: Position
+    ): SymbolLocation | null {
         if (token.isCancellationRequested)
             return null;
 
-        const cached = this.findExportedSymbol(name);
-        if (cached)
-            return { uri: this.uri, symbol: cached };
+        const own = (position ? this.getVisibleExports(position) : this.exportedSymbols).find(predicate);
+        if (own)
+            return { uri: this.uri, symbol: own };
 
-        for (const include of this.includes) {
-            if (!include.resolvedPath)
-                continue;
-            const targetCache = getSymbolCache()?.getCachedDocumentByPath(context, include.resolvedPath);
-            if (!targetCache)
-                continue;
-            const targetSymbol = targetCache.findSymbolRecursion(context, name, token);
-            if (targetSymbol)
-                return targetSymbol;
-        }
-        return null;
+        let result: SymbolLocation | null = null;
+        this.foreachIncludeRecursion(context, token, target => {
+            const symbol = target.exportedSymbols.find(predicate);
+            if (!symbol)
+                return true;
+            result = { uri: target.uri, symbol };
+            return false;
+        });
+        return result;
     }
 
-    /**
-     * 按条件查询导出的符号
-     */
+    /** 查找具名符号及其文档。 */
+    public findSymbolRecursion(
+        context: ServerContext,
+        name: string,
+        token: CancellationToken,
+        position?: Position
+    ): SymbolLocation | null {
+        return this.findExportRecursion(context, symbol => symbol.name === name, token, position);
+    }
+
+    /** 按条件查询文档的导出符号。 */
     public queryExportedSymbols(predicate: (symbol: DocumentSymbol) => boolean): DocumentSymbol[] {
         return this.exportedSymbols.filter(predicate);
     }
 
-    /**
-     * 按条件递归查询（含 include 链）
-     */
+    /** 按条件查询当前作用域和 include 链。 */
     public queryExportedSymbolRecursion(
         context: ServerContext,
         predicate: (symbol: DocumentSymbol) => boolean,
-        token: CancellationToken
+        token: CancellationToken,
+        position?: Position
     ): DocumentSymbol | null {
-        const found = this.exportedSymbols.find(predicate);
-        if (found)
-            return found;
-
-        for (const include of this.includes) {
-            if (token.isCancellationRequested)
-                break;
-            if (!include.resolvedPath)
-                continue;
-            const targetCache = getSymbolCache()?.getCachedDocumentByPath(context, include.resolvedPath);
-            if (!targetCache)
-                continue;
-            const targetSymbol = targetCache.queryExportedSymbolRecursion(context, predicate, token);
-            if (targetSymbol)
-                return targetSymbol;
-        }
-        return null;
+        return this.findExportRecursion(context, predicate, token, position)?.symbol ?? null;
     }
 
     /**
@@ -484,7 +482,7 @@ const pathToFileUri = (fsPath: string): string => {
  * file URI 转文件路径
  */
 const fileUriToPath = (uri: string): string =>
-    decodeURIComponent(uri.replace(/^file:\/\/\/?/, ''));
+    decodeURIComponent(uri.replace(process.platform === 'win32' ? /^file:\/\/\/?/ : /^file:\/\//, ''));
 
 let symbolCache: SymbolCache | null = null;
 

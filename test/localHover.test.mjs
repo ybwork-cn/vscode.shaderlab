@@ -285,3 +285,16 @@ test('HLSL 函数可跳转到同文件的全局变量，并优先返回同名局
         assert.equal(doc.getText(results[0].range), 'GlobalValue');
     }
 });
+
+test('定义跳转限定在当前 Pass，同时可以访问外层共享代码段', () => {
+    const text = ['Shader "x" {', 'HLSLINCLUDE', 'float SharedValue;', 'ENDHLSL', 'SubShader {',
+        'Pass {', 'HLSLPROGRAM', 'float Value;', 'float OtherPassOnly;', 'ENDHLSL', '}',
+        'Pass {', 'HLSLPROGRAM', 'float Value;',
+        'float F() { return Value + SharedValue + OtherPassOnly; }', 'ENDHLSL', '}', '}', '}'].join('\n');
+    const document = open(text);
+    const definitionLines = name => provideDefinition(context, document, locate(text, 'return Value', name), noToken)
+        .map(result => result.range.start.line);
+    assert.deepEqual(definitionLines('Value'), [13]);
+    assert.deepEqual(definitionLines('SharedValue'), [2]);
+    assert.deepEqual(definitionLines('OtherPassOnly'), []);
+});
