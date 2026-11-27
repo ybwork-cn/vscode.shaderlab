@@ -83,11 +83,16 @@ const braceAndColonRule = (left: Token, right: Token): boolean | null => {
     if (r === ':' || l === ':' || r === '?' || l === '?')
         return true;
 
-    // `{` 前留空格，其后不留；`}` 后留空格
+    // `{` 前留空格
     if (r === '{')
         return true;
-    if (l === '{' || r === '}')
+
+    // 空块 `{}` 内部不留空格；有内容时 `{ x }` 两侧各留一个空格
+    if (l === '{' && r === '}')
         return false;
+    if (l === '{' || r === '}')
+        return true;
+
     if (l === '}')
         return true;
 

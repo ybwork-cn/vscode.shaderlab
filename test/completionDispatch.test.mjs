@@ -1,0 +1,229 @@
+// 补全分发测试
+//
+// 修复前 shaderlab 文档只走成员访问补全（provideCompletion），
+// 代码段内输入 `flo` 得不到任何类型/关键字补全，而 .hlsl 文件有 273 项。
+// 修复后：成员补全优先，返回 null 时（光标在代码段内）回退到 HLSL 补全。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { TextDocument } = require('vscode-languageserver-textdocument');
+const { buildDocumentSymbols } = require('../dist/server/shaderlab.DocumentSymbolProvider.js');
+const { provideCompletion } = require('../dist/server/shared.Providers.js');
+const { provideHlslCompletion } = require('../dist/server/hlsl.CompletionItemProvider.js');
+const { initSymbolCache } = require('../dist/server/shared.SymbolCache.js');
+
+const noToken = { isCancellationRequested: false };
+
+const documents = new Map();
+const context = {
+    workspaceFolders: [],
+    getDocument: (uri) => documents.get(uri) ?? null,
+    getDocumentSymbols: (document) => buildDocumentSymbols(document, noToken),
+};
+initSymbolCache(context);
+
+let documentSeq = 0;
+
+/** 打开文档（每次独立 URI，避免缓存按 URI 命中旧内容） */
+const open = (text, languageId = 'shaderlab') => {
+    const extension = languageId === 'shaderlab' ? 'shader' : 'hlsl';
+    const uri = `file:///completion-${++documentSeq}.${extension}`;
+    const document = TextDocument.create(uri, languageId, 1, text);
+    documents.set(uri, document);
+    return document;
+};
+
+/**
+ * 复刻 server.ts 的补全分发逻辑
+ * @returns { source, items } —— source 表示由哪条路径处理
+ */
+const complete = (document, position, triggerCharacter) => {
+    if (document.languageId === 'shaderlab') {
+        const shaderlabItems = provideCompletion(context, document, position);
+        if (shaderlabItems !== null)
+            return { source: 'shaderlab', items: shaderlabItems };
+    }
+    return {
+        source: 'hlsl',
+        items: provideHlslCompletion(context, document, position, noToken, triggerCharacter),
+    };
+};
+
+/** 在包含 fragment 的行上，将光标放到 word 之后 */
+const completeAfter = (text, lineFragment, word, languageId) => {
+    const document = open(text, languageId);
+    const lines = text.split('\n');
+    const line = lines.findIndex(l => l.includes(lineFragment));
+    const character = lines[line].indexOf(word) + word.length;
+    return complete(document, { line, character }, undefined);
+};
+
+// ===== 代码段内提供 HLSL 补全 =====
+
+test('HLSLPROGRAM 代码段内提供类型补全', () => {
+    const text = `Shader "x"
+{
+    SubShader
+    {
+        Pass
+        {
+            HLSLPROGRAM
+            flo
+            ENDHLSL
+        }
+    }
+}
+`;
+    const result = completeAfter(text, 'flo', 'flo');
+    assert.equal(result.source, 'hlsl', '代码段内应走 HLSL 补全');
+    assert.ok(result.items.length > 0, '应有补全项');
+});
+
+test('代码段内的补全包含基础类型', () => {
+    const text = `Shader "x"
+{
+    SubShader
+    {
+        Pass
+        {
+            HLSLPROGRAM
+            flo
+            ENDHLSL
+        }
+    }
+}
+`;
+    const result = completeAfter(text, 'flo', 'flo');
+    assert.ok(result.items.some(i => i.label === 'float'),
+        `应包含 float，实际前几项: ${result.items.slice(0, 5).map(i => i.label).join(',')}`);
+});
+
+test('CGPROGRAM 代码段内同样有补全', () => {
+    const text = `Shader "x"
+{
+    SubShader
+    {
+        Pass
+        {
+            CGPROGRAM
+            flo
+            ENDCG
+        }
+    }
+}
+`;
+    const result = completeAfter(text, 'flo', 'flo');
+    assert.equal(result.source, 'hlsl');
+    assert.ok(result.items.length > 0);
+});
+
+test('HLSLINCLUDE 代码段内同样有补全', () => {
+    const text = `Shader "x"
+{
+    HLSLINCLUDE
+    flo
+    ENDHLSL
+    SubShader { }
+}
+`;
+    const result = completeAfter(text, 'flo', 'flo');
+    assert.equal(result.source, 'hlsl');
+    assert.ok(result.items.length > 0);
+});
+
+// ===== 控制段不提供 HLSL 补全 =====
+
+test('Properties 块内不提供 HLSL 补全', () => {
+    const text = `Shader "x"
+{
+    Properties
+    {
+        flo
+    }
+}
+`;
+    const result = completeAfter(text, 'flo', 'flo');
+    assert.equal(result.source, 'shaderlab', '控制段应走 shaderlab 路径');
+    assert.equal(result.items.length, 0, '控制段不应有 HLSL 补全项');
+});
+
+test('Tags 块内不提供 HLSL 补全', () => {
+    const text = `Shader "x"
+{
+    SubShader
+    {
+        Tags { "RenderType" = flo }
+    }
+}
+`;
+    const result = completeAfter(text, 'flo', 'flo');
+    assert.equal(result.items.length, 0);
+});
+
+// ===== 成员访问补全仍优先 =====
+
+test('成员访问补全不被 HLSL 补全覆盖', () => {
+    const text = `Shader "x"
+{
+    SubShader
+    {
+        Pass
+        {
+            HLSLPROGRAM
+            struct v2f
+            {
+                float4 pos : SV_POSITION;
+                float2 uv : TEXCOORD0;
+            };
+            float4 frag()
+            {
+                v2f o;
+                return o.
+            }
+            ENDHLSL
+        }
+    }
+}
+`;
+    const document = open(text);
+    const lines = text.split('\n');
+    const line = lines.findIndex(l => l.trim().endsWith('return o.'));
+    const character = lines[line].indexOf('o.') + 2;
+
+    const result = complete(document, { line, character }, '.');
+    assert.equal(result.source, 'shaderlab', '成员访问应走 shaderlab 路径');
+    const labels = result.items.map(i => i.label);
+    assert.ok(labels.includes('pos'), `应含 pos，实际: ${labels.join(',')}`);
+    assert.ok(labels.includes('uv'), `应含 uv，实际: ${labels.join(',')}`);
+});
+
+// ===== hlsl 文件不受影响 =====
+
+test('hlsl 文件补全正常', () => {
+    const text = 'flo\nvoid F() { }\n';
+    const result = completeAfter(text, 'flo', 'flo', 'hlsl');
+    assert.ok(result.items.length > 0);
+    assert.ok(result.items.some(i => i.label === 'float'));
+});
+
+// ===== 注释内不补全 =====
+
+test('行注释内不提供补全', () => {
+    const text = `Shader "x"
+{
+    HLSLPROGRAM
+    // flo
+    ENDHLSL
+}
+`;
+    const document = open(text);
+    const lines = text.split('\n');
+    const line = lines.findIndex(l => l.includes('// flo'));
+    const character = lines[line].indexOf('flo') + 3;
+
+    const result = complete(document, { line, character }, undefined);
+    assert.ok(!result.items || result.items.length === 0,
+        `注释内不应补全，实际 ${result.items ? result.items.length : 0} 项`);
+});

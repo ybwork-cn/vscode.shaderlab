@@ -15,6 +15,14 @@ const countOpenBraces = (line: OutputLine): number =>
 const countCloseBraces = (line: OutputLine): number =>
     line.tokens.filter(t => t.text === '}').length;
 
+/** 行内 `(` 数量（函数签名、控制语句跨行时用于续行缩进） */
+const countOpenParens = (line: OutputLine): number =>
+    line.tokens.filter(t => t.text === '(').length;
+
+/** 行内 `)` 数量 */
+const countCloseParens = (line: OutputLine): number =>
+    line.tokens.filter(t => t.text === ')').length;
+
 /**
  * 从预处理指令行中取出指令名（`#` 之后的字母部分）
  */
@@ -86,11 +94,63 @@ const renderOutputLine = (line: OutputLine, level: number, tabSize: number): str
 };
 
 /**
+ * 单行的结构计量结果
+ */
+interface LineMetrics {
+    opens: number;
+    closes: number;
+    opensParen: number;
+    closesParen: number;
+    startsWithCloseBrace: boolean;
+    startsWithCloseParen: boolean;
+    isInlineEmptyBlock: boolean;
+}
+
+/**
+ * 统计一行内的括号结构与起始符号
+ */
+const measureLine = (line: OutputLine): LineMetrics => {
+    const opens = countOpenBraces(line);
+    const closes = countCloseBraces(line);
+    const first = line.tokens[0]?.text;
+    const last = line.tokens[line.tokens.length - 1]?.text;
+
+    return {
+        opens,
+        closes,
+        opensParen: countOpenParens(line),
+        closesParen: countCloseParens(line),
+        startsWithCloseBrace: first === '}',
+        startsWithCloseParen: first === ')',
+        // `{ }` 同行空块：净变化为 0，且按当前层级输出
+        isInlineEmptyBlock: opens === 1 && closes === 1 && first === '{' && last === '}',
+    };
+};
+
+/**
+ * 计算该行的输出层级
+ *
+ * - 行首为 `}`：先退一级
+ * - 位于未闭合圆括号内：缩进一级，让多行参数与签名体区分开
+ *   以 `)` 开头的是结构收尾（`) : SV_Target`、纯 `)`），与首行同层级；
+ *   其余处于括号内的行（含 `uv);`）都是内容行，需要额外缩进
+ */
+const computeRenderLevel = (level: number, parenDepth: number, metrics: LineMetrics): number => {
+    const base = metrics.startsWithCloseBrace ? level - 1 : level;
+    const isParenContinuation = parenDepth > 0
+        && !metrics.startsWithCloseBrace
+        && !metrics.startsWithCloseParen;
+    return base + (isParenContinuation ? 1 : 0);
+};
+
+/**
  * 计算所有行的缩进层级并输出最终文本
  */
 const renderLines = (lines: readonly OutputLine[], inCodeFlags: readonly boolean[], tabSize: number): string => {
     const output: string[] = [];
     let level = 0;
+    /** 未闭合圆括号的层数，用于多行签名/参数列表的续行缩进 */
+    let parenDepth = 0;
 
     for (let index = 0; index < lines.length; index++) {
         const line = lines[index];
@@ -100,28 +160,19 @@ const renderLines = (lines: readonly OutputLine[], inCodeFlags: readonly boolean
         if (preprocessor.before !== 0)
             level += preprocessor.before;
 
-        const opens = countOpenBraces(line);
-        const closes = countCloseBraces(line);
-
-        // 行首为 `}` 时，该 `}` 对应"先退级再输出"
-        const startsWithClose = line.tokens[0]?.text === '}';
-
-        // `{ }` 同行空块：净变化为 0，且按当前层级输出
-        const isInlineEmptyBlock = opens === 1 && closes === 1
-            && line.tokens[0]?.text === '{'
-            && line.tokens[line.tokens.length - 1]?.text === '}';
-
-        const renderLevel = startsWithClose ? level - 1 : level;
-        const text = renderOutputLine(line, renderLevel, tabSize);
+        const metrics = measureLine(line);
+        const renderLevel = computeRenderLevel(level, parenDepth, metrics);
 
         if (line.blankLinesBefore > 0)
             output.push('');
 
-        output.push(text);
+        output.push(renderOutputLine(line, renderLevel, tabSize));
 
         // 用本行净变化更新层级，避免重复配平
-        if (!isInlineEmptyBlock)
-            level += opens - closes;
+        if (!metrics.isInlineEmptyBlock)
+            level += metrics.opens - metrics.closes;
+
+        parenDepth = Math.max(0, parenDepth + metrics.opensParen - metrics.closesParen);
 
         if (preprocessor.after !== 0)
             level += preprocessor.after;

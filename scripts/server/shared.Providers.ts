@@ -19,6 +19,7 @@ import {
 } from './shared.SymbolCache.js';
 import { textUtils } from './shared.TextUtils.js';
 import { tokenize, normalizeNewlines } from './shared.Tokenizer.js';
+import { findCodeBlockAt, parseCodeBlocks } from './shared.CodeBlock.js';
 import {
     readMemberAccessVariable,
     findVariableType,
@@ -205,6 +206,54 @@ const buildHover = (code: string, language: string, extraMarkdown?: string): Hov
 };
 
 /**
+ * 为单个符号构造 hover
+ */
+const buildSymbolHover = (
+    context: ServerContext,
+    fallbackDocument: TextDocument,
+    location: SymbolLocation
+): Hover => {
+    const targetDocument = context.getDocument(location.uri) ?? fallbackDocument;
+    const language = targetDocument.languageId === 'shaderlab' ? 'hlsl' : targetDocument.languageId;
+    const defText = getDefinitionText(targetDocument, location.symbol);
+    const comment = extractDocComment(targetDocument, location.symbol.range.start.line);
+
+    const extras: string[] = [];
+    if (comment)
+        extras.push(`---\n${comment}`);
+    if (location.uri !== fallbackDocument.uri)
+        extras.push(`*Defined in: ${location.uri}*`);
+
+    return buildHover(defText, language, extras.length > 0 ? extras.join('\n\n') : undefined);
+};
+
+/**
+ * 提供 hover
+ */
+/**
+ * 判断位置是否落在 include 路径上，并构造提示
+ */
+const buildIncludeHover = (
+    cached: { includes: readonly { range: { start: Position; end: Position }; includePath: string; resolvedPath: string | null }[] },
+    position: Position
+): Hover | null => {
+    for (const include of cached.includes) {
+        const inRange =
+            position.line === include.range.start.line &&
+            position.character >= include.range.start.character &&
+            position.character <= include.range.end.character;
+        if (!inRange)
+            continue;
+
+        const value = include.resolvedPath
+            ? `**Include File**\n\n📁 ${include.resolvedPath}`
+            : `**Include File**\n\n⚠️ 无法找到文件: ${include.includePath}`;
+        return { contents: { kind: MarkupKind.Markdown, value } };
+    }
+    return null;
+};
+
+/**
  * 提供 hover
  */
 const provideHover = (
@@ -220,18 +269,9 @@ const provideHover = (
     const cached = cache.getCachedDocument(document);
 
     // 1. #include 路径上显示文件信息
-    for (const include of cached.includes) {
-        const inRange =
-            position.line === include.range.start.line &&
-            position.character >= include.range.start.character &&
-            position.character <= include.range.end.character;
-        if (inRange) {
-            const value = include.resolvedPath
-                ? `**Include File**\n\n📁 ${include.resolvedPath}`
-                : `**Include File**\n\n⚠️ 无法找到文件: ${include.includePath}`;
-            return { contents: { kind: MarkupKind.Markdown, value } };
-        }
-    }
+    const includeHover = buildIncludeHover(cached, position);
+    if (includeHover)
+        return includeHover;
 
     const word = textUtils.wordAt(document, position);
     if (!word)
@@ -242,47 +282,42 @@ const provideHover = (
     if (builtin)
         return builtin;
 
-    // 3. include 链中的符号定义
+    // 3. 同文件内由内向外查找（局部变量、函数参数、结构体字段等）
+    // findSymbolRecursion 只查询导出符号，查不到函数体内的局部声明
+    const localSymbol = findSymbolInStack(document.uri, word, cached.getSymbolStack(position));
+    if (localSymbol)
+        return buildSymbolHover(context, document, localSymbol);
+
+    // 4. include 链中的符号定义
     const found = cached.findSymbolRecursion(context, word, token);
-    if (found) {
-        const targetDocument = context.getDocument(found.uri);
-        if (targetDocument) {
-            const language = targetDocument.languageId === 'shaderlab' ? 'hlsl' : targetDocument.languageId;
-            const defText = getDefinitionText(targetDocument, found.symbol);
-            const comment = extractDocComment(targetDocument, found.symbol.range.start.line);
-
-            const extras: string[] = [];
-            if (comment)
-                extras.push(`---\n${comment}`);
-            if (found.uri !== document.uri)
-                extras.push(`*Defined in: ${found.uri}*`);
-
-            return buildHover(defText, language, extras.length > 0 ? extras.join('\n\n') : undefined);
-        }
-    }
+    if (found)
+        return buildSymbolHover(context, document, found);
 
     return null;
 };
 
 /**
  * 沿符号栈由内向外查找同文件定义
+ * @returns 命中的符号与其所在 URI
  */
 const findSymbolInStack = (
     uri: string,
     word: string,
     symbolStack: readonly DocumentSymbol[]
-): Location | null => {
+): SymbolLocation | null => {
     for (let index = symbolStack.length - 1; index >= 0; index--) {
         const symbol = symbolStack[index];
 
         const target = symbol.children.find(child => child.name === word);
         if (target)
-            return { uri, range: target.selectionRange };
+            return { uri, symbol: target };
 
-        const includeGroup = symbol.children.find(child => child.name === 'CGINCLUDE');
-        const includeTarget = includeGroup?.children.find(child => child.name === word);
-        if (includeTarget)
-            return { uri, range: includeTarget.selectionRange };
+        // 代码段内的声明（如 CGINCLUDE 组）也需要查看
+        for (const group of symbol.children) {
+            const nested = group.children.find(child => child.name === word);
+            if (nested)
+                return { uri, symbol: nested };
+        }
     }
     return null;
 };
@@ -310,7 +345,7 @@ const provideDefinition = (
     // 同文件内（由内向外）
     const local = findSymbolInStack(document.uri, word, cached.getSymbolStack(position));
     if (local)
-        results.push(local);
+        results.push({ uri: local.uri, range: local.symbol.selectionRange });
 
     // include 链（只处理文档顶级导出符号）
     cached.foreachIncludeRecursion(context, token, target => {
@@ -325,18 +360,24 @@ const provideDefinition = (
 
 /**
  * 提供补全（结构体成员访问 `v.`）
+ *
+ * @returns 成员补全列表；光标位于代码段内的非成员访问位置时返回 null，
+ *          由调用方交给 HLSL 补全处理（类型、关键字、内建函数）
  */
 const provideCompletion = (
     context: ServerContext,
     document: TextDocument,
     position: Position
-): CompletionItem[] => {
+): CompletionItem[] | null => {
     const linePrefix = textUtils.lineText(document, position.line).substring(0, position.character);
 
     // 识别 `.` 成员访问，取被访问的变量名
     const variableName = readMemberAccessVariable(linePrefix);
-    if (!variableName)
-        return [];
+    if (!variableName) {
+        // 非成员访问：代码段内交给 HLSL 补全，控制段（Properties/Tags 等）不做补全
+        const blocks = parseCodeBlocks(document, document.languageId);
+        return findCodeBlockAt(blocks, position) ? null : [];
+    }
 
     // 按 token 推断变量类型（可正确处理 `float4 a, b;`）
     const typeName = findVariableType(document, variableName, position);

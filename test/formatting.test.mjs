@@ -75,7 +75,7 @@ test('Tags 单行块保持单行', () => {
     }
 }
 `);
-    assert.ok(out.includes('Tags {"RenderType" = "Opaque"}'), out);
+    assert.ok(out.includes('Tags { "RenderType" = "Opaque" }'), out);
 });
 
 test('单行结构体不被错误拆行', () => {
@@ -84,7 +84,7 @@ test('单行结构体不被错误拆行', () => {
     struct A { float4 v : TEXCOORD0; };
 }
 `);
-    assert.ok(out.includes('struct A {float4 v : TEXCOORD0; };'), out);
+    assert.ok(out.includes('struct A { float4 v : TEXCOORD0; };'), out);
 });
 
 test('代码段内空函数体保留换行', () => {

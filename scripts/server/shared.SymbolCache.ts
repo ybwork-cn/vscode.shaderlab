@@ -1,5 +1,6 @@
 import * as path from 'path';
 import * as fs from 'fs';
+import { tokenize, normalizeNewlines, Token } from './shared.Tokenizer.js';
 import {
     DocumentSymbol,
     DocumentLink,
@@ -129,29 +130,59 @@ const parseIncludes = (context: ServerContext, document: TextDocument): IncludeI
         ? decodeURIComponent(document.uri.replace(/^file:\/\/\/?/, ''))
         : document.uri;
 
-    const regex = /#include\s+"([^"]+)"/g;
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(text)) !== null) {
-        // 排除被 // 注释掉的 include
-        const lineStart = text.lastIndexOf('\n', match.index) + 1;
-        const linePrefix = text.slice(lineStart, match.index);
-        if (linePrefix.includes('//'))
+    // 用 token 定位 #include：预处理指令整行是单个 token，
+    // 因此注释里、字符串里的 `#include` 天然不会被匹配到。
+    const tokens = tokenize(normalizeNewlines(text));
+
+    for (const token of tokens) {
+        if (token.kind !== 'preprocessor')
+            continue;
+        // 只要 include 指令，`#include_next` 之类不算
+        const directive = token.text.slice(1).trimStart();
+        if (!directive.startsWith('include'))
             continue;
 
-        const includePath = match[1];
-        const pathStart = match.index + match[0].indexOf(includePath);
-        const pathEnd = pathStart + includePath.length;
+        const include = readIncludePath(text, token);
+        if (!include)
+            continue;
 
         includes.push({
             range: {
-                start: document.positionAt(pathStart),
-                end: document.positionAt(pathEnd),
+                start: document.positionAt(include.pathStart),
+                end: document.positionAt(include.pathEnd),
             },
-            includePath,
-            resolvedPath: resolveIncludePath(context, documentPath, includePath),
+            includePath: include.includePath,
+            resolvedPath: resolveIncludePath(context, documentPath, include.includePath),
         });
     }
     return includes;
+};
+
+/**
+ * 从 `#include` 指令中取出引号包裹的路径及其在文档中的偏移
+ * @returns 未找到引号路径时返回 null
+ */
+const readIncludePath = (
+    text: string,
+    token: Token
+): { includePath: string; pathStart: number; pathEnd: number } | null => {
+    if (token.end <= token.start)
+        return null;
+
+    // 在指令 token 内查找引号范围
+    const quoteStart = text.indexOf('"', token.start);
+    if (quoteStart < 0 || quoteStart >= token.end)
+        return null;
+
+    const quoteEnd = text.indexOf('"', quoteStart + 1);
+    if (quoteEnd < 0 || quoteEnd >= token.end)
+        return null;
+
+    const includePath = text.slice(quoteStart + 1, quoteEnd);
+    if (!includePath)
+        return null;
+
+    return { includePath, pathStart: quoteStart + 1, pathEnd: quoteEnd };
 };
 
 /**

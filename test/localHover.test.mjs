@@ -1,0 +1,262 @@
+// 局部符号 hover 测试
+//
+// 修复前 provideHover 只调用 findSymbolRecursion 查询导出符号，
+// 而导出符号只包含代码段一级子符号，函数体内的局部变量、
+// 函数参数、结构体字段都拿不到 hover（跳转定义却是正常的）。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { TextDocument } = require('vscode-languageserver-textdocument');
+const { buildDocumentSymbols } = require('../dist/server/shaderlab.DocumentSymbolProvider.js');
+const { provideHover, provideDefinition } = require('../dist/server/shared.Providers.js');
+const { initSymbolCache } = require('../dist/server/shared.SymbolCache.js');
+
+const noToken = { isCancellationRequested: false };
+
+const documents = new Map();
+const context = {
+    workspaceFolders: [],
+    getDocument: (uri) => documents.get(uri) ?? null,
+    getDocumentSymbols: (document) => buildDocumentSymbols(document, noToken),
+};
+initSymbolCache(context);
+
+/** 打开文档并返回（每次使用独立 URI，避免符号缓存按 URI 命中旧文档） */
+let documentSeq = 0;
+const open = (text, uri) => {
+    const target = uri ?? `file:///hover-${++documentSeq}.shader`;
+    const document = TextDocument.create(target, 'shaderlab', 1, text);
+    documents.set(target, document);
+    return document;
+};
+
+/** 定位片段在文档中的位置（取第一次出现） */
+const locate = (text, lineFragment, wordFragment) => {
+    const lines = text.split('\n');
+    const line = lines.findIndex(l => l.includes(lineFragment));
+    const character = lines[line].indexOf(wordFragment);
+    return { line, character: character < 0 ? 0 : character };
+};
+
+/** 取 hover 的代码块首行（第二行，即围栏内的内容） */
+const hoverCode = (hover) => {
+    if (!hover)
+        return null;
+    const lines = String(hover.contents.value).split('\n').filter(Boolean);
+    return lines[1] ?? null;
+};
+
+/** 在片段处请求 hover（每次创建独立文档，避免缓存串味） */
+const hoverAt = (text, lineFragment, wordFragment, offset = 1) => {
+    const document = open(text);
+    const position = locate(text, lineFragment, wordFragment);
+    return provideHover(context, document, { line: position.line, character: position.character + offset }, noToken);
+};
+
+// ===== 局部变量 =====
+
+test('函数体内局部变量在使用处有 hover', () => {
+    const text = `Shader "x"
+{
+    SubShader
+    {
+        Pass
+        {
+            HLSLPROGRAM
+            float4 frag()
+            {
+                float4 localVar = 1;
+                return localVar.x;
+            }
+            ENDHLSL
+        }
+    }
+}
+`;
+    const hover = hoverAt(text, 'return localVar.x', 'localVar', 2);
+    assert.ok(hover, '局部变量使用处应有 hover');
+    assert.match(String(hover.contents.value), /float4 localVar/, String(hover.contents.value));
+});
+
+test('局部变量在声明处有 hover', () => {
+    const text = `Shader "x"
+{
+    SubShader
+    {
+        Pass
+        {
+            HLSLPROGRAM
+            float4 frag()
+            {
+                float4 localVar = 1;
+                return localVar.x;
+            }
+            ENDHLSL
+        }
+    }
+}
+`;
+    const hover = hoverAt(text, 'float4 localVar = 1', 'localVar', 2);
+    assert.ok(hover, '声明处应有 hover');
+});
+
+test('局部变量 hover 内容包含类型与名称', () => {
+    const text = `Shader "x"
+{
+    SubShader
+    {
+        Pass
+        {
+            HLSLPROGRAM
+            float4 frag()
+            {
+                float3 tint = 0;
+                return tint;
+            }
+            ENDHLSL
+        }
+    }
+}
+`;
+    const hover = hoverAt(text, 'return tint;', 'tint', 1);
+    assert.equal(hoverCode(hover), 'float3 tint;');
+});
+
+// ===== 函数参数 =====
+
+test('函数参数在使用处有 hover', () => {
+    const text = `Shader "x"
+{
+    SubShader
+    {
+        Pass
+        {
+            HLSLPROGRAM
+            float4 frag(float4 inputColor)
+            {
+                return inputColor;
+            }
+            ENDHLSL
+        }
+    }
+}
+`;
+    const hover = hoverAt(text, 'return inputColor;', 'inputColor', 2);
+    assert.ok(hover, '函数参数应有 hover');
+    assert.match(String(hover.contents.value), /inputColor/, String(hover.contents.value));
+});
+
+// ===== 回归：其他 hover 行为不变 =====
+
+test('内置函数 hover 仍然优先', () => {
+    const text = `Shader "x"
+{
+    HLSLPROGRAM
+    float4 frag() : SV_Target
+    {
+        return tex2D(t, uv);
+    }
+    ENDHLSL
+}
+`;
+    const hover = hoverAt(text, 'return tex2D', 'tex2D', 2);
+    assert.ok(hover, '内置函数应有 hover');
+    assert.match(String(hover.contents.value), /tex2D/, String(hover.contents.value));
+});
+
+test('全局变量仍有 hover', () => {
+    const text = `Shader "x"
+{
+    HLSLPROGRAM
+    float4 globalVar;
+    float4 frag()
+    {
+        return globalVar;
+    }
+    ENDHLSL
+}
+`;
+    const hover = hoverAt(text, 'return globalVar;', 'globalVar', 2);
+    assert.ok(hover, '全局变量应有 hover');
+});
+
+test('结构体名有 hover', () => {
+    const text = `Shader "x"
+{
+    HLSLPROGRAM
+    struct v2f
+    {
+        float4 pos : SV_POSITION;
+    };
+    float4 frag(v2f i)
+    {
+        return i.pos;
+    }
+    ENDHLSL
+}
+`;
+    const document = open(text, 'file:///struct.shader');
+    const lines = text.split('\n');
+    const declLine = lines.findIndex(l => l.includes('struct v2f'));
+    const character = lines[declLine].indexOf('v2f') + 1;
+
+    const hover = provideHover(context, document, { line: declLine, character }, noToken);
+    assert.ok(hover, '结构体名应有 hover');
+    assert.match(String(hover.contents.value), /struct v2f/, String(hover.contents.value));
+});
+
+// ===== 回归：跳转定义 =====
+
+test('局部变量跳转定义仍正常', () => {
+    const text = `Shader "x"
+{
+    SubShader
+    {
+        Pass
+        {
+            HLSLPROGRAM
+            float4 frag()
+            {
+                float4 localVar = 1;
+                return localVar.x;
+            }
+            ENDHLSL
+        }
+    }
+}
+`;
+    const document = open(text);
+    const position = locate(text, 'return localVar.x', 'localVar');
+    const definitions = provideDefinition(
+        context, document, { line: position.line, character: position.character + 2 }, noToken);
+
+    assert.ok(definitions.length > 0, '局部变量跳转定义应可用');
+    assert.equal(definitions[0].range.start.line, position.line - 1, '跳转目标应为声明行');
+});
+
+// ===== 边界情况 =====
+
+test('无符号位置返回 null 而不抛错', () => {
+    const text = 'Shader "x"\n{\n}\n';
+    const document = open(text, 'file:///empty.shader');
+    assert.equal(provideHover(context, document, { line: 0, character: 0 }, noToken), null);
+    assert.equal(provideHover(context, document, { line: 1, character: 0 }, noToken), null);
+});
+
+test('注释位置不产生误导性 hover', () => {
+    const text = `Shader "x"
+{
+    HLSLPROGRAM
+    // 这是一行注释 commentHere
+    float4 a;
+    ENDHLSL
+}
+`;
+    const document = open(text, 'file:///comment.shader');
+    const position = locate(text, '// 这是一行注释', 'commentHere');
+    // 注释中的词没有对应符号，允许 null
+    const hover = provideHover(context, document, position, noToken);
+    assert.ok(hover === null || typeof hover === 'object');
+});

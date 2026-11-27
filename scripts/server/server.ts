@@ -298,8 +298,13 @@ connection.onCompletion(params => {
     if (!document)
         return null;
 
-    if (isShaderLabLanguage(document.languageId))
-        return provideCompletion(serverContext, document, params.position);
+    // shaderlab 文档：先尝试成员补全；返回 null 表示光标在代码段内，
+    // 此时回退到 HLSL 补全（类型、关键字、内建函数），与控制段行为区分开
+    if (isShaderLabLanguage(document.languageId)) {
+        const shaderlabItems = provideCompletion(serverContext, document, params.position);
+        if (shaderlabItems !== null)
+            return shaderlabItems;
+    }
 
     return provideHlslCompletion(
         serverContext,
