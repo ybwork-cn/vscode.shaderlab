@@ -7,38 +7,28 @@
 
 ## [Unreleased]
 
+## [3.0.0] - 待发布
+
+**升级提示：本版本移除了对 Compute Shader（`.compute`）文件的支持。**
+
 ### Added
 
-- 新增基于 LSP 的语言服务器，格式化、语法高亮、文档结构等能力迁移至独立进程
-- 新增代码段语言归属模型：`HLSLPROGRAM` / `HLSLINCLUDE` 按 hlsl 解析，`CGPROGRAM` / `CGINCLUDE` 按 cg 解析
-- 代码段起止标记在语义标记与文档结构中标注语言归属，并支持折叠
-- 新增对 `.cg` 文件的语言支持
-- 新增词法分析器，字符串、注释、数字、运算符、预处理指令均按字符扫描产出 token
-- 新增独立的空格规则与缩进计算模块，空格与换行由 token 关系与括号结构推导
-- 定义跳转、悬浮提示、自动补全、`#include` 跳转、工作区符号搜索改由语言服务器提供
+- 支持独立 `.cg` 文件；ShaderLab 中的 `HLSLPROGRAM` / `HLSLINCLUDE` 和 `CGPROGRAM` / `CGINCLUDE` 代码段按各自语言解析，并支持折叠
+- 文档大纲支持 `cbuffer` 和 `tbuffer` 声明；悬浮提示中的 Shader 代码支持语法高亮
 
 ### Changed
 
-- 重构格式化逻辑：改为「词法分析 + 语法结构驱动」，不再对每行文本连续套用正则替换
-- 文档符号解析（结构体、函数、变量、cbuffer、Properties 属性、`#define` 宏、纹理、Buffer）改为基于 token 解析
-- 代码段识别改用 token，不再受字符串或注释中同名文本干扰
-- ShaderLab、HLSL 和 CG 使用解析驱动的语义高亮，移除 TextMate 语法文件。
-
-### Removed
-
-- 移除格式化链路中的正则替换，以及封装正则替换的工具模块
+- 格式化、文档大纲、定义跳转、悬浮提示、自动补全和工作区符号搜索迁移至独立的 LSP 语言服务器
+- ShaderLab、HLSL 和 CG 编辑器使用语义高亮，按主题区分 ShaderLab 属性、`#pragma` 指令和 Unity 声明宏
+- 格式化按语法结构处理空格、缩进和换行，保留单行 `Tags` 块、结构体和行尾注释的位置
 
 ### Fixed
 
-- 修复 `for (int i = 0; i < 2; i++)` 的循环头被错误拆成多行
-- 修复运算符两侧空格不一致（如 `1 + 2*3`、`a+b`、`float f=-a`）
-- 修复 `Tags { ... }` 花括号被错误拆行
-- 修复单行块（如 `struct A { float4 v; };`）被错误拆行
-- 修复行尾注释被拆到下一行
-- 修复独立 `.hlsl` 文件中存在 `struct` 时文档符号解析崩溃
-- 修复结构体字段的名称与类型颠倒
-- 修复 `.hlsl` 纹理 / Buffer 声明产生重复符号
-- 修复多变量声明（如 `float4 a, b;`）中后续变量无法推断类型
+- 修复 `for` 循环头被拆行、条件编译缩进错误，以及选区格式化在空白选区和 CRLF 换行下的定位问题
+- 修复跨 Pass 定义跳转和代码段配对错误，避免字符串或注释中的标记干扰代码段识别
+- 修复 `#include` 路径编码导致的跳转问题，以及多行宏和条件编译中的符号解析错误
+- 修复函数重载的悬浮提示、数组补全和局部变量作用域识别；修复同一声明中后续变量的类型推断
+- 修复独立 `.hlsl` 文件解析结构体时崩溃、结构体字段名称与类型颠倒，以及纹理和 Buffer 在文档大纲中重复出现的问题
 
 ## [2.0.1] - 2026-02-15
 
@@ -222,7 +212,8 @@
 - 文件格式化
 - 文档符号查找
 
-[Unreleased]: https://github.com/ybwork-cn/vscode.shaderlab/compare/2.0.1...HEAD
+[Unreleased]: https://github.com/ybwork-cn/vscode.shaderlab/compare/3.0.0...HEAD
+[3.0.0]: https://github.com/ybwork-cn/vscode.shaderlab/compare/2.0.1...3.0.0
 [2.0.1]: https://github.com/ybwork-cn/vscode.shaderlab/compare/2.0.0...2.0.1
 [2.0.0]: https://github.com/ybwork-cn/vscode.shaderlab/compare/1.1.4...2.0.0
 [1.1.4]: https://github.com/ybwork-cn/vscode.shaderlab/compare/1.1.3...1.1.4
