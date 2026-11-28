@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-11-28
+
 ### Changed
 
 - 精简 VSIX 安装包，排除 TypeScript 源码、测试和开发配置，保留扩展及语言服务器所需的运行时依赖
@@ -220,7 +222,8 @@
 - 文件格式化
 - 文档符号查找
 
-[Unreleased]: https://github.com/ybwork-cn/vscode.shaderlab/compare/3.0.0...HEAD
+[Unreleased]: https://github.com/ybwork-cn/vscode.shaderlab/compare/3.0.1...HEAD
+[3.0.1]: https://github.com/ybwork-cn/vscode.shaderlab/compare/3.0.0...3.0.1
 [3.0.0]: https://github.com/ybwork-cn/vscode.shaderlab/compare/2.0.1...3.0.0
 [2.0.1]: https://github.com/ybwork-cn/vscode.shaderlab/compare/2.0.0...2.0.1
 [2.0.0]: https://github.com/ybwork-cn/vscode.shaderlab/compare/1.1.4...2.0.0
