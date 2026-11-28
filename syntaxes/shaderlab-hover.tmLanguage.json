@@ -1,0 +1,22 @@
+{
+    "scopeName": "source.shaderlab.hover",
+    "patterns": [
+        { "name": "comment.line.double-slash.hlsl", "match": "//.*$" },
+        { "name": "comment.block.hlsl", "begin": "/\\*", "end": "\\*/" },
+        { "name": "string.quoted.double.hlsl", "begin": "\"", "end": "\"|$", "patterns": [
+            { "name": "constant.character.escape.hlsl", "match": "\\\\." }
+        ] },
+        { "name": "keyword.control.directive.hlsl", "match": "^\\s*#\\s*(?:define|undef|include|include_with_pragmas|pragma)\\b" },
+        { "match": "\\b(struct)\\s+([A-Za-z_]\\w*)", "captures": {
+            "1": { "name": "storage.type.hlsl" },
+            "2": { "name": "entity.name.type.struct.hlsl" }
+        } },
+        { "name": "keyword.control.hlsl", "match": "\\b(?:return|if|else|for|while|do|switch|case|default|break|continue|discard)\\b" },
+        { "name": "storage.modifier.hlsl", "match": "\\b(?:const|static|in|out|inout|uniform|inline|groupshared|row_major|column_major)\\b" },
+        { "name": "storage.type.hlsl", "match": "\\b(?:(?:bool|int|uint|half|float|fixed|double|min16float|min16int|min16uint)(?:[1-4](?:x[1-4])?)?|void|struct|cbuffer|tbuffer|vector|matrix|sampler\\w*|Sampler(?:Comparison)?State|(?:RW)?Texture\\w*|\\w*Buffer)\\b" },
+        { "name": "constant.language.hlsl", "match": "\\b(?:true|false|NULL|SV_\\w+)\\b" },
+        { "name": "constant.numeric.hlsl", "match": "(?<![\\w.])(?:0[xX][0-9a-fA-F]+|(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?)[fFhHuUlL]*\\b" },
+        { "name": "entity.name.function.hlsl", "match": "\\b[A-Za-z_]\\w*(?=\\s*\\()" },
+        { "name": "variable.other.readwrite.hlsl", "match": "\\b[A-Za-z_]\\w*\\b" }
+    ]
+}

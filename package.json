@@ -1,7 +1,7 @@
 {
     "name": "ybwork-shaderlab",
     "displayName": "Beautify ShaderLab",
-    "description": "ShaderLab高亮格式化插件",
+    "description": "ShaderLab高亮格式化插件（基于 LSP）",
     "version": "0.1.0",
     "publisher": "ybwork",
     "author": {
@@ -18,7 +18,9 @@
         "plugin",
         "format",
         "shaderlab",
-        "unity"
+        "unity",
+        "lsp",
+        "language-server"
     ],
     "engines": {
         "vscode": "^1.84.0"
@@ -29,7 +31,8 @@
     ],
     "activationEvents": [
         "onLanguage:shaderlab",
-        "onLanguage:hlsl"
+        "onLanguage:hlsl",
+        "onLanguage:cg"
     ],
     "main": "./dist/extension.js",
     "contributes": {
@@ -64,18 +67,94 @@
                     ".hlsli",
                     ".compute"
                 ]
+            },
+            {
+                "id": "cg",
+                "extensions": [
+                    ".cg"
+                ]
+            },
+            {
+                "id": "shaderlab-hover",
+                "aliases": ["shaderlab-hover"]
             }
         ],
         "grammars": [
             {
+                "language": "shaderlab-hover",
+                "scopeName": "source.shaderlab.hover",
+                "path": "./syntaxes/shaderlab-hover.tmLanguage.json"
+            }
+        ],
+        "configurationDefaults": {
+            "[shaderlab]": { "editor.semanticHighlighting.enabled": true },
+            "[hlsl]": { "editor.semanticHighlighting.enabled": true },
+            "[cg]": { "editor.semanticHighlighting.enabled": true }
+        },
+        "semanticTokenTypes": [
+            { "id": "shaderPragma", "superType": "keyword", "description": "Shader pragma directive and option" },
+            { "id": "shaderPragmaStage", "superType": "keyword", "description": "Shader stage named by a pragma" },
+            { "id": "shaderPragmaEntryPoint", "superType": "function", "description": "Shader entry point named by a pragma" },
+            { "id": "shaderSemantic", "description": "Shader input or output semantic such as SV_Position" }
+        ],
+        "semanticTokenModifiers": [
+            { "id": "controlFlow", "description": "Control-flow keyword" },
+            { "id": "storage", "description": "Storage, parameter, or interpolation qualifier" },
+            { "id": "literal", "description": "Built-in language literal" },
+            { "id": "directive", "description": "Preprocessor directive" }
+        ],
+        "semanticTokenScopes": [
+            {
+                "scopes": {
+                    "keyword.controlFlow": ["keyword.control"],
+                    "keyword.storage": ["storage.modifier"],
+                    "keyword.literal": ["constant.language"],
+                    "keyword.directive": ["keyword.control.directive"],
+                    "shaderPragma": ["keyword.control.directive.pragma"],
+                    "shaderPragmaStage": ["keyword.type"],
+                    "shaderPragmaEntryPoint": ["entity.name.function"],
+                    "shaderSemantic": ["constant.language.semantic"],
+                    "shaderSemantic.defaultLibrary": ["constant.language.semantic"]
+                }
+            },
+            {
                 "language": "shaderlab",
-                "scopeName": "source.shaderlab",
-                "path": "./syntaxes/shaderlab.tmLanguage.json"
+                "scopes": {
+                    "type.defaultLibrary": ["storage.type"],
+                    "struct": ["entity.name.type.struct"],
+                    "comment": ["comment"],
+                    "string": ["string.quoted.double"],
+                    "number": ["constant.numeric"],
+                    "operator": ["keyword.operator"],
+                    "keyword": ["keyword"],
+                    "decorator": ["entity.name.function.decorator"]
+                }
             },
             {
                 "language": "hlsl",
-                "scopeName": "source.hlsl",
-                "path": "./syntaxes/hlsl.tmLanguage.json"
+                "scopes": {
+                    "type.defaultLibrary": ["storage.type"],
+                    "struct": ["entity.name.type.struct"],
+                    "comment": ["comment"],
+                    "string": ["string.quoted.double"],
+                    "number": ["constant.numeric"],
+                    "operator": ["keyword.operator"],
+                    "keyword": ["keyword"],
+                    "decorator": ["entity.name.function.decorator"]
+                }
+            },
+            {
+                "language": "cg",
+                "scopes": {
+                    "type.defaultLibrary": ["storage.type"],
+                    "struct": ["entity.name.type.struct"],
+                    "comment": ["comment"],
+                    "string": ["string.quoted.double"],
+                    "number": ["constant.numeric"],
+                    "operator": ["keyword.operator"],
+                    "keyword": ["keyword"],
+                    "decorator": ["entity.name.function.decorator"]
+                }
             }
         ],
         "configuration": [
@@ -89,18 +168,23 @@
         "vscode:prepublish": "npm run compile",
         "compile": "tsc -p ./",
         "watch": "tsc -watch -p ./",
-        "pretest": "npm run compile && npm run lint",
         "lint": "eslint scripts --ext .ts",
-        "test": "node ./out/test/runTest.js",
+        "pretest": "npm run compile",
+        "test": "node --test",
         "package": "vsce package"
+    },
+    "dependencies": {
+        "vscode-languageclient": "^9.0.1",
+        "vscode-languageserver": "^9.0.1",
+        "vscode-languageserver-textdocument": "^1.0.11"
     },
     "devDependencies": {
         "@types/node": "^20.4.5",
         "@types/vscode": "^1.84.1",
         "@typescript-eslint/eslint-plugin": "^7.0.0",
         "@typescript-eslint/parser": "^7.0.0",
+        "@vscode/vsce": "^2.15.0",
         "eslint": "^8.57.0",
-        "typescript": "^5.1.3",
-        "@vscode/vsce": "^2.15.0"
+        "typescript": "^5.1.3"
     }
 }

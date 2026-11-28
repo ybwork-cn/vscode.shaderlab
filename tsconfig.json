@@ -2,15 +2,17 @@
     "compilerOptions": {
         "module": "CommonJS",
         "target": "ES2022",
-        "outDir": "./dist", // 输出目录
+        "outDir": "./dist",
+        "rootDir": "./scripts",
         "inlineSourceMap": true,
         "inlineSources": true,
-        "strict": false,
+        "strict": true,
+        "skipLibCheck": true,
         "types": [
             "node"
         ]
     },
     "include": [
-        "scripts/*.ts"
+        "scripts/**/*.ts"
     ]
 }
