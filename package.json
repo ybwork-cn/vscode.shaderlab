@@ -170,7 +170,7 @@
         "watch": "tsc -watch -p ./",
         "lint": "eslint scripts --ext .ts",
         "pretest": "npm run compile",
-        "test": "node --test \"test/**/*.test.mjs\"",
+        "test": "node --test",
         "package": "vsce package"
     },
     "dependencies": {
