@@ -219,11 +219,13 @@ const classifyToken = (token: Token, shader: boolean, previous?: Token, next?: T
     return undefined;
 };
 
+const pragmaStages = new Set(['vertex', 'fragment', 'geometry']);
+
 // Unity 的 pragma 参数位置决定着色，避免把阶段和入口名当成普通 HLSL 标识符。
 const highlightPragma = (operand: string, offset: number, highlights: Highlight[]): void => {
     const parts = tokenize(operand, false);
     const option = parts[0];
-    const stage = option.text === 'vertex' || option.text === 'fragment';
+    const stage = pragmaStages.has(option.text);
     for (const [index, part] of parts.entries()) {
         let type = lexicalStyles.get(part.kind);
         if (index === 0 && part.kind === 'identifier')

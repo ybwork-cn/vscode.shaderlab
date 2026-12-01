@@ -244,6 +244,7 @@ test('ShaderLab 的 pragma 分别标记指令、阶段、入口函数和数字',
         '      #pragma shader_feature_local _ RESCUER_UNIFORM',
         '      #pragma multi_compile_instancing',
         '      #pragma fragment // 尚未填写入口函数',
+        '      #pragma geometry geom',
     ];
     const tokens = highlightedText('shaderlab', ['Shader "x" {', 'HLSLPROGRAM', ...lines, 'ENDHLSL', '}'], '\r\n');
     assert.deepEqual(tokens.filter(token => token.line >= 2 && token.line < 2 + lines.length)
@@ -255,6 +256,7 @@ test('ShaderLab 的 pragma 分别标记指令、阶段、入口函数和数字',
         [3, '_', 'keyword'], [3, 'RESCUER_UNIFORM', 'keyword'],
         [4, '#pragma', 'shaderPragma'], [4, 'multi_compile_instancing', 'shaderPragma'],
         [5, '#pragma', 'shaderPragma'], [5, 'fragment', 'shaderPragmaStage'], [5, '// 尚未填写入口函数', 'comment'],
+        [6, '#pragma', 'shaderPragma'], [6, 'geometry', 'shaderPragmaStage'], [6, 'geom', 'shaderPragmaEntryPoint'],
     ]);
 });
 
