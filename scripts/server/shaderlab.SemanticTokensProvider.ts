@@ -314,7 +314,7 @@ const getTokenStyle = (
             return { type: 'property' };
         if (code[index - 2]?.text === 'UNITY_ACCESS_INSTANCED_PROP' && previous?.text === '(' && next?.text === ',')
             return { type: 'property' };
-        if (token.text === 'UNITY_VERTEX_INPUT_INSTANCE_ID')
+        if (token.text === 'UNITY_VERTEX_INPUT_INSTANCE_ID' || token.text === 'UNITY_VERTEX_OUTPUT_STEREO')
             return { type: 'property' };
         if (macros.has(token.text))
             return { type: 'macro' };

@@ -323,6 +323,27 @@ test('实例 ID 宏与结构体属性使用相同的高亮类别', () => {
     }
 });
 
+test('Unity 立体渲染输出宏使用结构体属性高亮', () => {
+    const lines = [
+        'struct v2f',
+        '{',
+        '    float4 pos : SV_POSITION;',
+        '    float4 vertex : TEXCOORD0;',
+        '    UNITY_VERTEX_OUTPUT_STEREO',
+        '};',
+    ];
+    for (const [language, source] of [
+        ['hlsl', lines],
+        ['cg', lines],
+        ['shaderlab', ['Shader "x" {', 'HLSLPROGRAM', ...lines, 'ENDHLSL', '}']],
+        ['shaderlab', ['Shader "x" {', 'CGPROGRAM', ...lines, 'ENDCG', '}']],
+    ]) {
+        const tokens = highlightedText(language, source);
+        assert.deepEqual(tokens.filter(token => token.text === 'UNITY_VERTEX_OUTPUT_STEREO')
+            .map(token => token.type), ['property'], source[1]);
+    }
+});
+
 test('实例化缓冲区起止宏的名称使用 property 高亮', () => {
     const lines = [
         'UNITY_INSTANCING_BUFFER_START(Passenger)',
