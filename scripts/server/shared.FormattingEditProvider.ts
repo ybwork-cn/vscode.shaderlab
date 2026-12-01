@@ -17,6 +17,7 @@ interface SourceLineSpan {
 
 interface FormatPlan {
     readonly lines: readonly OutputLine[];
+    readonly codeFlags: readonly boolean[];
     /** 各逻辑行覆盖的原文行，含多行 token 占用的全部行。 */
     readonly sourceSpans: readonly SourceLineSpan[];
 }
@@ -30,14 +31,15 @@ const buildFormatPlan = (document: TextDocument, token: CancellationToken): Form
     const blocks = parseCodeBlocks(source, source.languageId);
     const isCodeFile = source.languageId !== 'shaderlab';
     const lines = splitIntoLines(meaningfulTokens(tokens));
-    const codeFlags = lines.map(line => isCodeFile || isInCodeBody(blocks, line.tokens[0].start));
-    const merged = mergeEmptyBlocks(lines, codeFlags);
+    const isCodeLine = (line: OutputLine): boolean => isCodeFile || isInCodeBody(blocks, line.tokens[0].start);
+    const merged = mergeEmptyBlocks(lines, lines.map(isCodeLine));
 
     if (token.isCancellationRequested)
         return null;
 
     return {
         lines: merged,
+        codeFlags: merged.map(isCodeLine),
         sourceSpans: merged.map(({ tokens }) => ({
             first: source.positionAt(tokens[0].start).line,
             last: source.positionAt(tokens[tokens.length - 1].end - 1).line,
@@ -61,7 +63,7 @@ const renderSpan = (
     end: number,
     includeLeadingBlank = false
 ): string => {
-    const rendered = renderLogicalLines(plan.lines, options.tabSize, options.insertSpaces);
+    const rendered = renderLogicalLines(plan.lines, plan.codeFlags, options.tabSize, options.insertSpaces);
     return rendered.slice(first, end).map((line, index) => {
         const keepBlank = (index > 0 || includeLeadingBlank) && plan.lines[first + index].blankLinesBefore > 0;
         return keepBlank ? '\n' + line : line;
