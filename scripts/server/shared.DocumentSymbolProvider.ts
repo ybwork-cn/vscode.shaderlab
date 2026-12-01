@@ -367,6 +367,42 @@ const readVariableDeclarator = (tokens: readonly Token[], index: number): Variab
         : null;
 };
 
+/** 按声明顺序记录符号，并返回外层扫描应恢复的位置之前的下标。 */
+const parseVariableDeclarators = (
+    context: ParseContext,
+    parentSymbol: SymbolNode,
+    tokens: readonly Token[],
+    typeIndex: number,
+    first: VariableDeclarator
+): number => {
+    const type = tokens[typeIndex];
+    let cursor = typeIndex;
+    let rangeStart = type.start;
+    let declarator: VariableDeclarator | null = first;
+    while (declarator && !context.token.isCancellationRequested) {
+        const { name, suffix } = declarator;
+        const separator: number = declarator.separator;
+        const delimiter: Token = tokens[separator];
+        const initialized: boolean = delimiter.text === '=';
+        const rangeEnd = delimiter.text === ';' ? delimiter.end : name.end;
+        createVariableSymbol(
+            parentSymbol, type.text, name.text + suffix,
+            initialized ? SymbolKind.Variable : SymbolKind.Field,
+            createRangeFromOffsets(context, rangeStart, rangeEnd),
+            createRangeFromOffsets(context, name.start, name.end)
+        );
+
+        const end: number = initialized ? findInitializerSeparator(tokens, separator + 1) : separator;
+        cursor = end >= 0 ? end - 1 : separator - 1;
+        if (tokens[end]?.text !== ',')
+            break;
+        declarator = readVariableDeclarator(tokens, end + 1);
+        if (declarator)
+            rangeStart = declarator.name.start;
+    }
+    return cursor;
+};
+
 /** 解析共享同一类型的变量与字段，并为每个声明项记录独立位置。 */
 const parseVariables = (
     context: ParseContext,
@@ -386,32 +422,11 @@ const parseVariables = (
         if (!isIdentifierToken(type) || type.text === 'return' || context.reservedVariableTypes.has(type.text))
             continue;
 
-        let declarator: VariableDeclarator | null = readVariableDeclarator(tokens, cursor + 1);
+        const declarator = readVariableDeclarator(tokens, cursor + 1);
         if (!declarator || isInsideChildRange(context.document.positionAt(declarator.name.start), parentSymbol.children))
             continue;
 
-        let rangeStart = type.start;
-        while (declarator && !context.token.isCancellationRequested) {
-            const { name, suffix } = declarator;
-            const separator: number = declarator.separator;
-            const delimiter: Token = tokens[separator];
-            const initialized: boolean = delimiter.text === '=';
-            const rangeEnd = delimiter.text === ';' ? delimiter.end : name.end;
-            createVariableSymbol(
-                parentSymbol, type.text, name.text + suffix,
-                initialized ? SymbolKind.Variable : SymbolKind.Field,
-                createRangeFromOffsets(context, rangeStart, rangeEnd),
-                createRangeFromOffsets(context, name.start, name.end)
-            );
-
-            const end: number = initialized ? findInitializerSeparator(tokens, separator + 1) : separator;
-            cursor = end >= 0 ? end - 1 : separator - 1;
-            if (tokens[end]?.text !== ',')
-                break;
-            declarator = readVariableDeclarator(tokens, end + 1);
-            if (declarator)
-                rangeStart = declarator.name.start;
-        }
+        cursor = parseVariableDeclarators(context, parentSymbol, tokens, cursor, declarator);
     }
 };
 

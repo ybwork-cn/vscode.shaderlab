@@ -180,40 +180,53 @@ const matchDelimiters = (tokens: readonly LocatedToken[]): number[] => {
     return ends;
 };
 
-/** 逆序计算语句终点，先确定内层 if 的 else 归属，再为跨行的无花括号分支增加缩进。 */
+const readControlHeaderEnd = (tokens: readonly LocatedToken[], pairs: readonly number[], index: number): number =>
+    tokens[index + 1]?.text === '(' ? pairs[index + 1] : -1;
+
+/** 先确定内层 if 的 else 归属，再记录跨行的无花括号分支。 */
+const markControlStatement = (
+    tokens: readonly LocatedToken[],
+    pairs: readonly number[],
+    statementEnds: number[],
+    changes: number[],
+    index: number,
+    headerEnd: number
+): void => {
+    const bodyStart = headerEnd + 1;
+    const bodyEnd = statementEnds[bodyStart];
+    if (bodyEnd < 0)
+        return;
+
+    const { text } = tokens[index];
+    const following = tokens[bodyEnd + 1]?.text;
+    let end = bodyEnd;
+    if (text === 'if' && following === 'else') {
+        end = statementEnds[bodyEnd + 1];
+    } else if (text === 'do' && following === 'while') {
+        const tailEnd = readControlHeaderEnd(tokens, pairs, bodyEnd + 1);
+        if (tailEnd >= 0 && tokens[tailEnd + 1]?.text === ';')
+            end = tailEnd + 1;
+    }
+    statementEnds[index] = end;
+
+    const headerLine = tokens[headerEnd].line;
+    if ((text === 'if' || text === 'else') && tokens[bodyStart].text !== '{'
+        && tokens[bodyStart].line > headerLine) {
+        changes[headerLine + 1]++;
+        changes[tokens[bodyEnd].line + 1]--;
+    }
+};
+
+/** 逆序计算语句终点，使外层控制语句可以使用内层语句的扫描结果。 */
 const markBranchIndents = (tokens: readonly LocatedToken[], changes: number[]): void => {
     const pairs = matchDelimiters(tokens);
     const statementEnds = new Array<number>(tokens.length + 1).fill(-1);
-    const controlHeaderEnd = (index: number): number =>
-        tokens[index + 1]?.text === '(' ? pairs[index + 1] : -1;
-
     for (let index = tokens.length - 1; index >= 0; index--) {
         const { text } = tokens[index];
         const headerEnd = text === 'else' || text === 'do' ? index
-            : parenthesizedControls.has(text) ? controlHeaderEnd(index) : -1;
+            : parenthesizedControls.has(text) ? readControlHeaderEnd(tokens, pairs, index) : -1;
         if (headerEnd >= 0) {
-            const bodyStart = headerEnd + 1;
-            const bodyEnd = statementEnds[bodyStart];
-            if (bodyEnd < 0)
-                continue;
-
-            const following = tokens[bodyEnd + 1]?.text;
-            let end = bodyEnd;
-            if (text === 'if' && following === 'else') {
-                end = statementEnds[bodyEnd + 1];
-            } else if (text === 'do' && following === 'while') {
-                const tailEnd = controlHeaderEnd(bodyEnd + 1);
-                if (tailEnd >= 0 && tokens[tailEnd + 1]?.text === ';')
-                    end = tailEnd + 1;
-            }
-            statementEnds[index] = end;
-
-            const headerLine = tokens[headerEnd].line;
-            if ((text === 'if' || text === 'else') && tokens[bodyStart].text !== '{'
-                && tokens[bodyStart].line > headerLine) {
-                changes[headerLine + 1]++;
-                changes[tokens[bodyEnd].line + 1]--;
-            }
+            markControlStatement(tokens, pairs, statementEnds, changes, index, headerEnd);
         } else if (text === ';') {
             statementEnds[index] = index;
         } else if (text === '{') {
