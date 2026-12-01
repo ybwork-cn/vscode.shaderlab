@@ -126,6 +126,45 @@ test('局部变量 hover 内容包含类型与名称', () => {
     const hover = hoverAt(text, 'return tint;', 'tint', 1);
     assert.equal(hoverCode(hover), 'float3 tint;');
 });
+test('CGPROGRAM 逗号分隔的局部变量分别支持悬停和跳转定义', () => {
+    const lines = [
+        'Shader "x" {', 'CGPROGRAM', 'float frag() {',
+        '    float a, b, c, d;',
+        '    return a + b + c + d;',
+        '}', 'ENDCG', '}',
+    ];
+    const document = open(lines.join('\n'));
+    for (const name of ['a', 'b', 'c', 'd']) {
+        const position = { line: 4, character: lines[4].search(new RegExp(`\\b${name}\\b`)) };
+        assert.equal(hoverCode(provideHover(context, document, position, noToken)), `float ${name};`);
+        const character = lines[3].search(new RegExp(`\\b${name}\\b`));
+        assert.deepEqual(provideDefinition(context, document, position, noToken), [{
+            uri: document.uri,
+            range: { start: { line: 3, character }, end: { line: 3, character: character + 1 } },
+        }]);
+    }
+});
+
+test('带初始化器和数组的多变量声明只按外层逗号拆分', () => {
+    const text = `Shader "x" {
+CGPROGRAM
+float frag() {
+    float first = max(lo, hi), samples[2] = {1, 2}, last /* end */;
+    return first + samples[0] + last;
+}
+ENDCG
+}`;
+    for (const [name, signature] of [
+        ['first', 'float first;'], ['samples', 'float[2] samples;'], ['last', 'float last;'],
+    ]) {
+        assert.equal(hoverCode(hoverAt(text, 'return', name)), signature);
+    }
+    const document = open(text);
+    for (const argument of ['lo', 'hi']) {
+        assert.deepEqual(provideDefinition(context, document, locate(text, 'max(lo, hi)', argument), noToken), []);
+    }
+});
+
 
 // ===== 函数参数 =====
 
