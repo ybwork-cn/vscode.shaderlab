@@ -144,6 +144,67 @@ test('CRLF 输入统一为 LF 输出', () => {
     const out = format('Shader "x"\r\n{\r\n    void F()\r\n    {\r\n        return;\r\n    }\r\n}\r\n');
     assert.ok(!out.includes('\r'), '输出不应包含 \\r');
 });
+test('CGPROGRAM 内无花括号的 if 只缩进它的语句体', () => {
+    const src = `Shader "x"
+{
+SubShader
+{
+Pass
+{
+CGPROGRAM
+float4 frag(v2f i) : SV_Target
+{
+if (i.uv.x < min(_StartPosition.x, _EndPosition.x))
+return col;
+return 0;
+}
+ENDCG
+}
+}
+}
+`;
+    const out = format(src);
+    assert.deepEqual(out.split('\n').slice(9, 13), [
+        '                if (i.uv.x < min(_StartPosition.x, _EndPosition.x))',
+        '                    return col;',
+        '                return 0;',
+        '            }',
+    ]);
+    assert.equal(format(out), out);
+});
+
+test('跨行条件和嵌套 if/else 的单语句体各自缩进', () => {
+    const out = format(`void F()
+{
+if (
+outer)
+if (inner)
+return;
+else
+{
+return;
+}
+else if (other)
+return;
+next();
+}
+`, 'cg');
+    assert.equal(out, `void F()
+{
+    if (
+        outer)
+        if (inner)
+            return;
+        else
+        {
+            return;
+        }
+    else if (other)
+        return;
+    next();
+}
+`);
+});
 
 test('格式化幂等', () => {
     const src = `Shader "x"

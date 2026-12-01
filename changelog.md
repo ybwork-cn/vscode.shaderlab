@@ -7,6 +7,18 @@
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-01
+
+### Added
+
+- 支持 `#pragma geometry geom` 的语义高亮，沿用 `#pragma vertex vert` 对着色器阶段和入口函数名的着色规则
+
+### Fixed
+
+- 修复 `CGPROGRAM` 函数内无花括号的 `if` 语句体缩进错误
+- 修复 `float a, b, c, d;` 这类局部变量声明的识别问题，每个变量均支持悬浮提示和定义跳转
+- 修复 `UNITY_VERTEX_OUTPUT_STEREO` 在结构体内缺少高亮的问题，现按结构体字段着色
+
 ## [3.0.1] - 2026-11-28
 
 ### Changed

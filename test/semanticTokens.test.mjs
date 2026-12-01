@@ -244,6 +244,7 @@ test('ShaderLab 的 pragma 分别标记指令、阶段、入口函数和数字',
         '      #pragma shader_feature_local _ RESCUER_UNIFORM',
         '      #pragma multi_compile_instancing',
         '      #pragma fragment // 尚未填写入口函数',
+        '      #pragma geometry geom',
     ];
     const tokens = highlightedText('shaderlab', ['Shader "x" {', 'HLSLPROGRAM', ...lines, 'ENDHLSL', '}'], '\r\n');
     assert.deepEqual(tokens.filter(token => token.line >= 2 && token.line < 2 + lines.length)
@@ -255,6 +256,7 @@ test('ShaderLab 的 pragma 分别标记指令、阶段、入口函数和数字',
         [3, '_', 'keyword'], [3, 'RESCUER_UNIFORM', 'keyword'],
         [4, '#pragma', 'shaderPragma'], [4, 'multi_compile_instancing', 'shaderPragma'],
         [5, '#pragma', 'shaderPragma'], [5, 'fragment', 'shaderPragmaStage'], [5, '// 尚未填写入口函数', 'comment'],
+        [6, '#pragma', 'shaderPragma'], [6, 'geometry', 'shaderPragmaStage'], [6, 'geom', 'shaderPragmaEntryPoint'],
     ]);
 });
 
@@ -318,6 +320,27 @@ test('实例 ID 宏与结构体属性使用相同的高亮类别', () => {
             .map(({ text, type }) => [text, type]), [
             ['UNITY_VERTEX_INPUT_INSTANCE_ID', 'macro'], ['position', 'property'], ['UNITY_VERTEX_INPUT_INSTANCE_ID', 'property'],
         ], language);
+    }
+});
+
+test('Unity 立体渲染输出宏使用结构体属性高亮', () => {
+    const lines = [
+        'struct v2f',
+        '{',
+        '    float4 pos : SV_POSITION;',
+        '    float4 vertex : TEXCOORD0;',
+        '    UNITY_VERTEX_OUTPUT_STEREO',
+        '};',
+    ];
+    for (const [language, source] of [
+        ['hlsl', lines],
+        ['cg', lines],
+        ['shaderlab', ['Shader "x" {', 'HLSLPROGRAM', ...lines, 'ENDHLSL', '}']],
+        ['shaderlab', ['Shader "x" {', 'CGPROGRAM', ...lines, 'ENDCG', '}']],
+    ]) {
+        const tokens = highlightedText(language, source);
+        assert.deepEqual(tokens.filter(token => token.text === 'UNITY_VERTEX_OUTPUT_STEREO')
+            .map(token => token.type), ['property'], source[1]);
     }
 });
 

@@ -333,13 +333,77 @@ const readArraySuffix = (
     }
     return { suffix: parts.join(''), nextIndex: cursor };
 };
+const declarationSeparators = new Set([',', '=', ';', ':']);
+const initializerBrackets = new Map([['(', ')'], ['[', ']'], ['{', '}']]);
 
-/**
- * 解析变量/字段声明
- * 识别 `类型 名称 [= 值] ;` 与 `类型 名称 : 语义 ;` 两种形态
- */
-// 单遍扫描，按 token 序列的局部形态判断，分支虽多但线性
-// eslint-disable-next-line complexity
+/** 初始化表达式中只有最外层的逗号和分号能结束当前声明项。 */
+const findInitializerSeparator = (tokens: readonly Token[], start: number): number => {
+    const closers: string[] = [];
+    for (let cursor = start; cursor < tokens.length; cursor++) {
+        const { text } = tokens[cursor];
+        const close = initializerBrackets.get(text);
+        if (close) {
+            closers.push(close);
+        } else if (text === ')' || text === ']' || text === '}') {
+            if (closers.pop() !== text)
+                break;
+        } else if (closers.length === 0 && (text === ',' || text === ';')) {
+            return cursor;
+        }
+    }
+    return -1;
+};
+
+type VariableDeclarator = { name: Token; suffix: string; separator: number };
+
+const readVariableDeclarator = (tokens: readonly Token[], index: number): VariableDeclarator | null => {
+    const name = tokens[index];
+    if (!isIdentifierToken(name))
+        return null;
+    const array = tokens[index + 1]?.text === '[' ? readArraySuffix(tokens, index + 1) : undefined;
+    const separator = array?.nextIndex ?? index + 1;
+    return declarationSeparators.has(tokens[separator]?.text)
+        ? { name, suffix: array?.suffix ?? '', separator }
+        : null;
+};
+
+/** 按声明顺序记录符号，并返回外层扫描应恢复的位置之前的下标。 */
+const parseVariableDeclarators = (
+    context: ParseContext,
+    parentSymbol: SymbolNode,
+    tokens: readonly Token[],
+    typeIndex: number,
+    first: VariableDeclarator
+): number => {
+    const type = tokens[typeIndex];
+    let cursor = typeIndex;
+    let rangeStart = type.start;
+    let declarator: VariableDeclarator | null = first;
+    while (declarator && !context.token.isCancellationRequested) {
+        const { name, suffix } = declarator;
+        const separator: number = declarator.separator;
+        const delimiter: Token = tokens[separator];
+        const initialized: boolean = delimiter.text === '=';
+        const rangeEnd = delimiter.text === ';' ? delimiter.end : name.end;
+        createVariableSymbol(
+            parentSymbol, type.text, name.text + suffix,
+            initialized ? SymbolKind.Variable : SymbolKind.Field,
+            createRangeFromOffsets(context, rangeStart, rangeEnd),
+            createRangeFromOffsets(context, name.start, name.end)
+        );
+
+        const end: number = initialized ? findInitializerSeparator(tokens, separator + 1) : separator;
+        cursor = end >= 0 ? end - 1 : separator - 1;
+        if (tokens[end]?.text !== ',')
+            break;
+        declarator = readVariableDeclarator(tokens, end + 1);
+        if (declarator)
+            rangeStart = declarator.name.start;
+    }
+    return cursor;
+};
+
+/** 解析共享同一类型的变量与字段，并为每个声明项记录独立位置。 */
 const parseVariables = (
     context: ParseContext,
     parentSymbol: SymbolNode,
@@ -349,59 +413,20 @@ const parseVariables = (
     if (context.token.isCancellationRequested)
         return;
 
-    const tokens = tokensInRange(context, startOffset, endOffset);
-    const indexes = effectiveIndexes(tokens);
-
-    for (let cursor = 0; cursor < indexes.length; cursor++) {
+    const tokens = tokensInRange(context, startOffset, endOffset).filter(token => !skippable(token));
+    for (let cursor = 0; cursor < tokens.length; cursor++) {
         if (context.token.isCancellationRequested)
             return;
-
-        const typeIndex = indexes[cursor];
-        const typeToken = tokens[typeIndex];
-        if (!isIdentifierToken(typeToken))
+        const type = tokens[cursor];
+        // 纹理/Buffer 等类型由专门的解析器处理。
+        if (!isIdentifierToken(type) || type.text === 'return' || context.reservedVariableTypes.has(type.text))
             continue;
 
-        // 纹理/Buffer 等类型由专门的解析器处理
-        if (context.reservedVariableTypes.has(typeToken.text))
+        const declarator = readVariableDeclarator(tokens, cursor + 1);
+        if (!declarator || isInsideChildRange(context.document.positionAt(declarator.name.start), parentSymbol.children))
             continue;
 
-        const nameIndex = indexes[cursor + 1];
-        const nameToken = tokens[nameIndex];
-        if (!isIdentifierToken(nameToken))
-            continue;
-
-        // 名称后必须紧跟 `=`、`;`、`:` 或 `[`（数组），才算声明
-        let afterName = indexes[cursor + 2];
-        let arraySuffix = '';
-        if (tokens[afterName]?.text === '[') {
-            const read = readArraySuffix(tokens, afterName);
-            arraySuffix = read.suffix;
-            afterName = read.nextIndex;
-        }
-
-        const terminator = tokens[afterName]?.text;
-        if (terminator !== '=' && terminator !== ';' && terminator !== ':')
-            continue;
-
-        // 跳过：函数声明（名称后是 `(` 的情况已在上面排除）
-        const nameStartPosition = context.document.positionAt(nameToken.start);
-        if (isInsideChildRange(nameStartPosition, parentSymbol.children))
-            continue;
-
-        const rangeEnd = terminator === ';' ? tokens[afterName].end : nameToken.end;
-        const kind = terminator === ';' || terminator === ':' ? SymbolKind.Field : SymbolKind.Variable;
-
-        createVariableSymbol(
-            parentSymbol,
-            typeToken.text,
-            nameToken.text + arraySuffix,
-            kind,
-            createRangeFromOffsets(context, typeToken.start, rangeEnd),
-            createRangeFromOffsets(context, nameToken.start, nameToken.end)
-        );
-
-        // 已消费的部分跳过，避免 `a = b;` 被识别成两次声明
-        cursor += 1;
+        cursor = parseVariableDeclarators(context, parentSymbol, tokens, cursor, declarator);
     }
 };
 
